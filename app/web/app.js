@@ -696,9 +696,40 @@ function renderMsg(d, allowRemote) {
       e.preventDefault(); imgViewer(im.currentSrc || im.src, im.alt || "Bild");
     });
     const st = doc.createElement("style"); st.textContent = "img{cursor:zoom-in}a img{cursor:pointer}html{touch-action:pan-x pan-y}"; doc.head && doc.head.appendChild(st);
+    unlockScroll(fr); setTimeout(() => unlockScroll(fr), 1500);   // nochmal, wenn Bilder die Höhe verändert haben
   }, { once: true });
   if (window.Fun) Fun.afterRender(d, allowRemote);
   if (window.Kal) Kal.bindInvite(d);
+}
+// Manche Mails (v. a. Newsletter) schalten mit ihrer eigenen Gestaltung das Scrollen ab: overflow:hidden,
+// feste Höhe oder position:fixed an html/body, oder ein Rahmen über die ganze Höhe, der den Rest abschneidet.
+// Das wird hier wieder freigegeben, damit sich jede Mail bis zum Ende lesen lässt.
+function unlockScroll(fr) {
+  let doc, w;
+  try { doc = fr.contentDocument; w = fr.contentWindow; } catch { return; }
+  if (!doc || !doc.body || !w) return;
+  const cs = e => w.getComputedStyle(e);
+  const locked = e => { const s = cs(e); return /hidden|clip/.test(s.overflowY) || s.position === "fixed"; };
+  if (!doc.getElementById("bm-unlock") && [doc.documentElement, doc.body].some(locked)) {
+    const st = doc.createElement("style"); st.id = "bm-unlock";
+    st.textContent = "html{overflow-y:auto!important;height:auto!important;max-height:none!important;position:static!important}" +
+      "body{overflow-y:visible!important;height:auto!important;max-height:none!important;position:relative!important;top:auto!important;bottom:auto!important}";
+    (doc.head || doc.documentElement).appendChild(st);
+  }
+  const vh = w.innerHeight;
+  for (const el of doc.body.querySelectorAll("*")) {
+    if (el.clientHeight < vh * 0.6 || el.scrollHeight - el.clientHeight < 40) continue;
+    if (/hidden|clip/.test(cs(el).overflowY)) el.style.setProperty("overflow-y", "auto", "important");
+  }
+}
+// Bild ab/auf, Leertaste, Pos1/Ende: geöffnete Mail scrollen (auch wenn gerade die Liste angeklickt ist)
+function scrollMail(k, back) {
+  const fr = $("#rdFrame"); if (!fr || !fr.contentWindow) return false;
+  const w = fr.contentWindow, page = Math.max(40, w.innerHeight * 0.85);
+  if (k === "Home") w.scrollTo({ top: 0 });
+  else if (k === "End") w.scrollTo({ top: 1e9 });
+  else w.scrollBy({ top: (k === "PageUp" || back) ? -page : page, behavior: "smooth" });
+  return true;
 }
 // ---------------------------------------------------------------- Bildbetrachter
 function imgViewer(src, name, dl) {
@@ -2024,6 +2055,9 @@ function bindUI() {
     if (e.key === "Escape") { hideMenus(); closeModal(); document.getElementById("app").classList.remove("fullread"); return; }
     if (typing || !$("#modal").hidden) return;
     if (e.key === "Delete") { const m = selectedMsgs(); if (m.length) { e.preventDefault(); doDelete(m); } }
+    else if (["PageDown", "PageUp", " ", "Home", "End"].includes(e.key) && !$(".imgv") && !e.target.closest("#list,#nav,button,a")) {
+      if (scrollMail(e.key === " " ? "PageDown" : e.key, e.key === " " && e.shiftKey)) e.preventDefault();
+    }
     else if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); step(1); }
     else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); step(-1); }
     else if (e.key === "r" && S.curMsg) compose(e.shiftKey ? "replyall" : "reply");
