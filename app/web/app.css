@@ -339,6 +339,13 @@ input.secret{-webkit-text-security:disc}
 .imgv-stage:active{cursor:grabbing}
 .imgv-stage img{max-width:none;max-height:none;transform-origin:center center;box-shadow:0 4px 30px rgba(0,0,0,.5);background:#fff}
 .imgv-err{color:#fff;font-size:15px}
+.docv{background:#3b3f45}
+.docv .imgv-bar button.docv-back{background:#1a6fe6;font-weight:500}
+.docv .imgv-bar button.docv-back:hover{background:#3d86ee}
+.docv .imgv-name{margin-left:8px}
+.docv-stage{flex:1;display:flex;min-height:0}
+.docv-stage iframe{flex:1;border:0;background:#fff;width:100%;height:100%}
+@media (max-width:760px){.docv .imgv-name{order:5;flex-basis:100%}}
 
 /* Mail-Zoom */
 .rd-zoom{display:inline-flex;align-items:center;gap:0;margin-right:4px}

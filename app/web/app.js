@@ -208,6 +208,13 @@ function openLink(url) {
   url = String(url || "").trim();
   if (/^mailto:/i.test(url)) return openMailto(url);
   if (!/^(https?|tel|sms|geo):/i.test(url)) return;
+  // Adresse von Balu-Mail selbst (z. B. Anhang aus dem Mailtext): nie als neues Fenster öffnen –
+  // am PC würde sonst das Programmfenster auf die Datei umspringen
+  if (url.startsWith(location.origin + "/")) {
+    const p = new URL(url);
+    if (p.pathname === "/api/attachment") { p.searchParams.set("download", "1"); docViewer(url, "Anhang", p.href); }
+    return;
+  }
   if (window.BaluNative && BaluNative.openUrl) { try { BaluNative.openUrl(url); return; } catch {} }
   if (document.documentElement.classList.contains("android")) {
     api("/api/open", { body: { url } }).catch(e => toast("Link konnte nicht geöffnet werden: " + e.message, true));
@@ -620,7 +627,8 @@ function renderMsg(d, allowRemote) {
       const view = "/api/attachment?" + qs({ ...base, t: window.BM_TOKEN }), dl = "/api/attachment?" + qs({ ...base, t: window.BM_TOKEN, download: 1 });
       const canView = /^(application\/pdf|image\/(png|jpeg|gif|webp|bmp)|text\/plain)/i.test(t.ctype || "");
       const isImg = /^image\/(png|jpeg|gif|webp|bmp)/i.test(t.ctype || "");
-      return `<span class="att-wrap"><a class="att" ${isImg ? `data-img="${view}" data-name="${esc(t.name)}" data-dl="${dl}"` : ""} href="${canView ? view : dl}" ${canView ? 'target="_blank" rel="noopener" title="Öffnen (zum Drucken: im geöffneten Tab Strg+P)"' : `download="${esc(t.name)}" title="Herunterladen"`}>${ic("attach", 'style="width:18px;height:18px;transform:rotate(45deg)"')}<span class="an">${esc(t.name)}</span><span class="as">${fmtSize(t.size)}</span></a><a class="att-dl" href="${dl}" download="${esc(t.name)}" title="Herunterladen">${ic("download")}</a></span>`; }).join("")}</div>` : ""}
+      const doc = canView && !isImg ? (/^text\//i.test(t.ctype || "") ? "text" : "pdf") : "";
+      return `<span class="att-wrap"><a class="att" ${isImg ? `data-img="${view}" data-name="${esc(t.name)}" data-dl="${dl}"` : ""}${doc ? ` data-doc="${doc}" data-name="${esc(t.name)}" data-dl="${dl}"` : ""} href="${canView ? view : dl}" ${canView ? 'target="_blank" rel="noopener" title="Öffnen"' : `download="${esc(t.name)}" title="Herunterladen"`}>${ic("attach", 'style="width:18px;height:18px;transform:rotate(45deg)"')}<span class="an">${esc(t.name)}</span><span class="as">${fmtSize(t.size)}</span></a><a class="att-dl" href="${dl}" download="${esc(t.name)}" title="Herunterladen">${ic("download")}</a></span>`; }).join("")}</div>` : ""}
     ${d.has_remote && !allowRemote ? `<div class="remote-bar">Externe Bilder wurden zum Schutz Ihrer Privatsphäre blockiert. <button id="rdRemote">Bilder anzeigen</button></div>` : ""}
     ${window.Fun ? Fun.themeBar(d) : ""}
     ${window.Kal ? Kal.inviteCard(d) : ""}
@@ -644,6 +652,12 @@ function renderMsg(d, allowRemote) {
   ]);
   const r = $("#rdRemote"); if (r) r.onclick = () => renderMsg(d, true);
   $$(".att[data-img]", $("#readPane")).forEach(x => x.onclick = e => { e.preventDefault(); imgViewer(x.dataset.img, x.dataset.name, x.dataset.dl); });
+  // PDF und Text: in Balu-Mail anzeigen. Ein neues Fenster würde am PC das Programmfenster selbst
+  // auf die Datei umlenken – ohne Weg zurück zur E-Mail. Handy-App: PDF wie bisher in der PDF-App des Handys.
+  $$(".att[data-doc]", $("#readPane")).forEach(x => x.onclick = e => {
+    if (x.dataset.doc === "pdf" && !pdfInline()) return;
+    e.preventDefault(); docViewer(x.getAttribute("href"), x.dataset.name, x.dataset.dl);
+  });
   const fr = $("#rdFrame");
   let mz = 1;
   const setZoom = (z, keepX, keepY) => {
@@ -688,6 +702,7 @@ function renderMsg(d, allowRemote) {
 }
 // ---------------------------------------------------------------- Bildbetrachter
 function imgViewer(src, name, dl) {
+  closeViewers();
   const ov = document.createElement("div"); ov.className = "imgv";
   ov.innerHTML = `<div class="imgv-bar"><span class="imgv-name">${esc(name || "Bild")}</span>
     <button data-z="out" title="Verkleinern (−)">−</button><span class="imgv-pct">100 %</span><button data-z="in" title="Vergrößern (+)">+</button>
@@ -709,6 +724,7 @@ function imgViewer(src, name, dl) {
   img.onload = setFit; img.onerror = () => { stage.innerHTML = `<div class="imgv-err">Das Bild konnte nicht geladen werden.</div>`; };
   img.src = src;
   const close = () => { ov.remove(); document.removeEventListener("keydown", key, true); };
+  ov._close = close;
   const key = e => {
     if (e.key === "Escape") { e.stopPropagation(); close(); }
     else if (e.key === "+" || e.key === "=") zoom(1.25); else if (e.key === "-") zoom(0.8);
@@ -734,6 +750,45 @@ function imgViewer(src, name, dl) {
   const up = e => { pts.delete(e.pointerId); last = pts.size === 1 ? [...pts.values()][0] : null; if (pts.size < 2) dist0 = 0; };
   stage.addEventListener("pointerup", e => { const wasMoved = moved; up(e); if (!wasMoved && e.target === stage) close(); });
   stage.addEventListener("pointercancel", up);
+}
+// ---------------------------------------------------------------- Dokument-Vorschau (PDF, Text)
+// Kann dieses Gerät PDFs direkt in Balu-Mail anzeigen? Am PC (Programmfenster, Browser) ja;
+// in der Handy-App und auf Touch-Geräten nicht zuverlässig – dort öffnet die PDF wie bisher extern.
+function pdfInline() {
+  if (document.documentElement.classList.contains("android")) return false;
+  if (window.chrome && chrome.webview) return true;                 // Programmfenster am PC (WebView2)
+  return navigator.pdfViewerEnabled !== false && !matchMedia("(pointer: coarse)").matches;
+}
+function closeViewers() { $$(".imgv").forEach(v => v._close ? v._close() : v.remove()); }
+function docViewer(src, name, dl) {
+  closeViewers();
+  name = name || "Anhang";
+  const ov = document.createElement("div"); ov.className = "imgv docv";
+  ov.innerHTML = `<div class="imgv-bar"><button data-z="close" class="docv-back" title="Zurück zur E-Mail (Esc)">← Zurück zur E-Mail</button>
+    <span class="imgv-name">${esc(name)}</span>
+    <button data-z="print" title="Drucken">Drucken</button>
+    <a class="imgv-btn" href="${esc(dl || src)}" download="${esc(name)}" title="Auf dem Gerät speichern">Herunterladen</a>
+    <button data-z="close" title="Schließen (Esc)" class="imgv-x">✕</button></div>
+    <div class="docv-stage"><iframe title="${esc(name)}"></iframe></div>`;
+  document.body.appendChild(ov);
+  const fr = ov.querySelector("iframe");
+  const close = () => { ov.remove(); document.removeEventListener("keydown", key, true); };
+  ov._close = close;
+  const key = e => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(); } };
+  document.addEventListener("keydown", key, true);
+  fr.addEventListener("load", () => {
+    // Esc auch, wenn der Text in der Vorschau angeklickt wurde (bei PDFs fängt die Vorschau die Tasten selbst ab)
+    try { fr.contentDocument && fr.contentDocument.addEventListener("keydown", key, true); } catch {}
+  });
+  fr.src = src;
+  ov.querySelector(".imgv-bar").onclick = e => {
+    const z = e.target.dataset && e.target.dataset.z; if (!z) return;
+    if (z === "close") close();
+    else if (z === "print") {
+      try { fr.contentWindow.focus(); fr.contentWindow.print(); }
+      catch { toast("Zum Drucken bitte das Drucker-Symbol in der Vorschau nutzen.", true); }
+    }
+  };
 }
 function withToken(d) { if (d && typeof d.html === "string") d.html = d.html.split("__BMT__").join(encodeURIComponent(window.BM_TOKEN || "")); return d; }
 function findMsg(d) { return S.msgs.find(m => m.acc === d.acc && m.folder === d.folder && m.uid === d.uid) || { acc: d.acc, folder: d.folder, uid: d.uid, flagged: d.flagged, seen: true }; }
@@ -1990,6 +2045,7 @@ function step(d) {
 // ---------------------------------------------------------------- Handy: Zurück-Taste, Wischen, langes Drücken
 window.bmBack = function () {
   const app = appEl();
+  if ($(".imgv")) { closeViewers(); return true; }
   if (openMenuEl || !$("#selMenu").hidden || !$("#searchOpts").hidden) { hideMenus(); return true; }
   if (!$("#modal").hidden) { closeModal(); return true; }
   if (app.classList.contains("nav-open")) { app.classList.remove("nav-open"); return true; }
