@@ -131,7 +131,7 @@ def save_accounts(accs):
     tmp = ACCOUNTS_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(accs, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, ACCOUNTS_FILE)
+    replace_file(tmp, ACCOUNTS_FILE)
 
 FOLDER_BAD = re.compile(r'[\\/*%"]')
 
@@ -494,8 +494,25 @@ def load_config():
     except Exception:
         return {}
 
+_cfg_write_lock = threading.Lock()
+
+def replace_file(tmp, dst):
+    """Fertig geschriebene Datei an ihren Platz setzen. Unter Windows schlägt das kurz fehl, solange ein
+    anderer Teil von Balu-Mail die Datei gerade liest – dann kurz warten und nochmal versuchen."""
+    for i in range(40):
+        try:
+            os.replace(tmp, dst); return
+        except PermissionError:
+            if i == 39: raise
+            time.sleep(0.05)
+
 def save_config(cfg):
-    with open(CONFIG_FILE, "w", encoding="utf-8") as f: json.dump(cfg, f, ensure_ascii=False, indent=2)
+    # Erst vollständig in eine Zwischendatei schreiben, dann austauschen: Bricht Balu-Mail mitten im
+    # Speichern ab (Beenden, Absturz, Strom weg), bleibt die alte Datei heil statt leer/halb zu sein.
+    with _cfg_write_lock:
+        tmp = CONFIG_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f: json.dump(cfg, f, ensure_ascii=False, indent=2)
+        replace_file(tmp, CONFIG_FILE)
 
 def http(url, data=None, timeout=8, headers=None):
     import urllib.request, urllib.parse
@@ -1990,7 +2007,7 @@ def kal_save(k):
     with KAL_LOCK:
         tmp = kal_file() + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f: json.dump(k, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, kal_file())
+        replace_file(tmp, kal_file())
 
 def kal_cache_get(sid):
     try:
@@ -3932,12 +3949,21 @@ def sync_off():
     cfg = load_config(); cfg.pop("sync", None); save_config(cfg)
     return sync_status()
 
-def open_window(url):
-    """Öffnet Balu-Mail als eigenes Programmfenster (Balu-Mail.exe; sonst Edge/Chrome im App-Modus)."""
+def open_window(url, home=False):
+    """Öffnet Balu-Mail als eigenes Programmfenster (Balu-Mail.exe; sonst Edge/Chrome im App-Modus).
+    home=True: Ein schon offenes Programmfenster zusätzlich zurück auf die Oberfläche holen – falls es
+    z. B. noch eine PDF statt Balu-Mail zeigt (über die Sprungziel-Datei, die Balu-Mail.exe beim Zeigen liest)."""
     if os.name == "nt" and not os.environ.get("BALUMAIL_NOHOST"):
         host = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(sys.executable))), "Balu-Mail.exe")
         # nur das neue Programmfenster (mit WebView2) – das alte Startprogramm würde Python erneut starten (Endlosschleife)
         if os.path.isfile(host) and os.path.isfile(os.path.join(os.path.dirname(host), "Microsoft.Web.WebView2.Core.dll")):
+            if home and "#" not in url:
+                try:
+                    import tempfile
+                    tmpd = os.environ.get("TMP") or os.environ.get("TEMP") or tempfile.gettempdir()   # wie Path.GetTempPath()
+                    with open(os.path.join(tmpd, "balumail-oeffnen.txt"), "w", encoding="utf-8") as f: f.write(url)
+                except OSError:
+                    pass
             try:
                 args = [host, "--show"]
                 from urllib.parse import unquote as _uq
@@ -4239,7 +4265,8 @@ def main():
         pass                                   # Webseite: kein Programmfenster öffnen
     elif "--nach-update" in sys.argv:
         # Nach einem Update: Das offene Fenster lädt sich selbst neu; sonst ein neues öffnen
-        threading.Timer(10, lambda: open_window(url) if time.time() - LAST_HIT > 9 else None).start()
+        # (home=True: ein Fenster, das gerade keine Balu-Mail-Oberfläche zeigt, kehrt dabei zu ihr zurück)
+        threading.Timer(10, lambda: open_window(url, home=True) if time.time() - LAST_HIT > 9 else None).start()
     elif "--app" in sys.argv:
         threading.Timer(0.6, lambda: open_window(url + frag)).start()
     elif "--no-browser" not in sys.argv:

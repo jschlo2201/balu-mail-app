@@ -208,6 +208,13 @@ function openLink(url) {
   url = String(url || "").trim();
   if (/^mailto:/i.test(url)) return openMailto(url);
   if (!/^(https?|tel|sms|geo):/i.test(url)) return;
+  // Adresse von Balu-Mail selbst (z. B. Anhang aus dem Mailtext): nie als neues Fenster öffnen –
+  // am PC würde sonst das Programmfenster auf die Datei umspringen
+  if (url.startsWith(location.origin + "/")) {
+    const p = new URL(url);
+    if (p.pathname === "/api/attachment") { p.searchParams.set("download", "1"); docViewer(url, "Anhang", p.href); }
+    return;
+  }
   if (window.BaluNative && BaluNative.openUrl) { try { BaluNative.openUrl(url); return; } catch {} }
   if (document.documentElement.classList.contains("android")) {
     api("/api/open", { body: { url } }).catch(e => toast("Link konnte nicht geöffnet werden: " + e.message, true));
@@ -620,7 +627,8 @@ function renderMsg(d, allowRemote) {
       const view = "/api/attachment?" + qs({ ...base, t: window.BM_TOKEN }), dl = "/api/attachment?" + qs({ ...base, t: window.BM_TOKEN, download: 1 });
       const canView = /^(application\/pdf|image\/(png|jpeg|gif|webp|bmp)|text\/plain)/i.test(t.ctype || "");
       const isImg = /^image\/(png|jpeg|gif|webp|bmp)/i.test(t.ctype || "");
-      return `<span class="att-wrap"><a class="att" ${isImg ? `data-img="${view}" data-name="${esc(t.name)}" data-dl="${dl}"` : ""} href="${canView ? view : dl}" ${canView ? 'target="_blank" rel="noopener" title="Öffnen (zum Drucken: im geöffneten Tab Strg+P)"' : `download="${esc(t.name)}" title="Herunterladen"`}>${ic("attach", 'style="width:18px;height:18px;transform:rotate(45deg)"')}<span class="an">${esc(t.name)}</span><span class="as">${fmtSize(t.size)}</span></a><a class="att-dl" href="${dl}" download="${esc(t.name)}" title="Herunterladen">${ic("download")}</a></span>`; }).join("")}</div>` : ""}
+      const doc = canView && !isImg ? (/^text\//i.test(t.ctype || "") ? "text" : "pdf") : "";
+      return `<span class="att-wrap"><a class="att" ${isImg ? `data-img="${view}" data-name="${esc(t.name)}" data-dl="${dl}"` : ""}${doc ? ` data-doc="${doc}" data-name="${esc(t.name)}" data-dl="${dl}"` : ""} href="${canView ? view : dl}" ${canView ? 'target="_blank" rel="noopener" title="Öffnen"' : `download="${esc(t.name)}" title="Herunterladen"`}>${ic("attach", 'style="width:18px;height:18px;transform:rotate(45deg)"')}<span class="an">${esc(t.name)}</span><span class="as">${fmtSize(t.size)}</span></a><a class="att-dl" href="${dl}" download="${esc(t.name)}" title="Herunterladen">${ic("download")}</a></span>`; }).join("")}</div>` : ""}
     ${d.has_remote && !allowRemote ? `<div class="remote-bar">Externe Bilder wurden zum Schutz Ihrer Privatsphäre blockiert. <button id="rdRemote">Bilder anzeigen</button></div>` : ""}
     ${window.Fun ? Fun.themeBar(d) : ""}
     ${window.Kal ? Kal.inviteCard(d) : ""}
@@ -644,6 +652,12 @@ function renderMsg(d, allowRemote) {
   ]);
   const r = $("#rdRemote"); if (r) r.onclick = () => renderMsg(d, true);
   $$(".att[data-img]", $("#readPane")).forEach(x => x.onclick = e => { e.preventDefault(); imgViewer(x.dataset.img, x.dataset.name, x.dataset.dl); });
+  // PDF und Text: in Balu-Mail anzeigen. Ein neues Fenster würde am PC das Programmfenster selbst
+  // auf die Datei umlenken – ohne Weg zurück zur E-Mail. Handy-App: PDF wie bisher in der PDF-App des Handys.
+  $$(".att[data-doc]", $("#readPane")).forEach(x => x.onclick = e => {
+    if (x.dataset.doc === "pdf" && !pdfInline()) return;
+    e.preventDefault(); docViewer(x.getAttribute("href"), x.dataset.name, x.dataset.dl);
+  });
   const fr = $("#rdFrame");
   let mz = 1;
   const setZoom = (z, keepX, keepY) => {
@@ -682,12 +696,44 @@ function renderMsg(d, allowRemote) {
       e.preventDefault(); imgViewer(im.currentSrc || im.src, im.alt || "Bild");
     });
     const st = doc.createElement("style"); st.textContent = "img{cursor:zoom-in}a img{cursor:pointer}html{touch-action:pan-x pan-y}"; doc.head && doc.head.appendChild(st);
+    unlockScroll(fr); setTimeout(() => unlockScroll(fr), 1500);   // nochmal, wenn Bilder die Höhe verändert haben
   }, { once: true });
   if (window.Fun) Fun.afterRender(d, allowRemote);
   if (window.Kal) Kal.bindInvite(d);
 }
+// Manche Mails (v. a. Newsletter) schalten mit ihrer eigenen Gestaltung das Scrollen ab: overflow:hidden,
+// feste Höhe oder position:fixed an html/body, oder ein Rahmen über die ganze Höhe, der den Rest abschneidet.
+// Das wird hier wieder freigegeben, damit sich jede Mail bis zum Ende lesen lässt.
+function unlockScroll(fr) {
+  let doc, w;
+  try { doc = fr.contentDocument; w = fr.contentWindow; } catch { return; }
+  if (!doc || !doc.body || !w) return;
+  const cs = e => w.getComputedStyle(e);
+  const locked = e => { const s = cs(e); return /hidden|clip/.test(s.overflowY) || s.position === "fixed"; };
+  if (!doc.getElementById("bm-unlock") && [doc.documentElement, doc.body].some(locked)) {
+    const st = doc.createElement("style"); st.id = "bm-unlock";
+    st.textContent = "html{overflow-y:auto!important;height:auto!important;max-height:none!important;position:static!important}" +
+      "body{overflow-y:visible!important;height:auto!important;max-height:none!important;position:relative!important;top:auto!important;bottom:auto!important}";
+    (doc.head || doc.documentElement).appendChild(st);
+  }
+  const vh = w.innerHeight;
+  for (const el of doc.body.querySelectorAll("*")) {
+    if (el.clientHeight < vh * 0.6 || el.scrollHeight - el.clientHeight < 40) continue;
+    if (/hidden|clip/.test(cs(el).overflowY)) el.style.setProperty("overflow-y", "auto", "important");
+  }
+}
+// Bild ab/auf, Leertaste, Pos1/Ende: geöffnete Mail scrollen (auch wenn gerade die Liste angeklickt ist)
+function scrollMail(k, back) {
+  const fr = $("#rdFrame"); if (!fr || !fr.contentWindow) return false;
+  const w = fr.contentWindow, page = Math.max(40, w.innerHeight * 0.85);
+  if (k === "Home") w.scrollTo({ top: 0 });
+  else if (k === "End") w.scrollTo({ top: 1e9 });
+  else w.scrollBy({ top: (k === "PageUp" || back) ? -page : page, behavior: "smooth" });
+  return true;
+}
 // ---------------------------------------------------------------- Bildbetrachter
 function imgViewer(src, name, dl) {
+  closeViewers();
   const ov = document.createElement("div"); ov.className = "imgv";
   ov.innerHTML = `<div class="imgv-bar"><span class="imgv-name">${esc(name || "Bild")}</span>
     <button data-z="out" title="Verkleinern (−)">−</button><span class="imgv-pct">100 %</span><button data-z="in" title="Vergrößern (+)">+</button>
@@ -709,6 +755,7 @@ function imgViewer(src, name, dl) {
   img.onload = setFit; img.onerror = () => { stage.innerHTML = `<div class="imgv-err">Das Bild konnte nicht geladen werden.</div>`; };
   img.src = src;
   const close = () => { ov.remove(); document.removeEventListener("keydown", key, true); };
+  ov._close = close;
   const key = e => {
     if (e.key === "Escape") { e.stopPropagation(); close(); }
     else if (e.key === "+" || e.key === "=") zoom(1.25); else if (e.key === "-") zoom(0.8);
@@ -734,6 +781,45 @@ function imgViewer(src, name, dl) {
   const up = e => { pts.delete(e.pointerId); last = pts.size === 1 ? [...pts.values()][0] : null; if (pts.size < 2) dist0 = 0; };
   stage.addEventListener("pointerup", e => { const wasMoved = moved; up(e); if (!wasMoved && e.target === stage) close(); });
   stage.addEventListener("pointercancel", up);
+}
+// ---------------------------------------------------------------- Dokument-Vorschau (PDF, Text)
+// Kann dieses Gerät PDFs direkt in Balu-Mail anzeigen? Am PC (Programmfenster, Browser) ja;
+// in der Handy-App und auf Touch-Geräten nicht zuverlässig – dort öffnet die PDF wie bisher extern.
+function pdfInline() {
+  if (document.documentElement.classList.contains("android")) return false;
+  if (window.chrome && chrome.webview) return true;                 // Programmfenster am PC (WebView2)
+  return navigator.pdfViewerEnabled !== false && !matchMedia("(pointer: coarse)").matches;
+}
+function closeViewers() { $$(".imgv").forEach(v => v._close ? v._close() : v.remove()); }
+function docViewer(src, name, dl) {
+  closeViewers();
+  name = name || "Anhang";
+  const ov = document.createElement("div"); ov.className = "imgv docv";
+  ov.innerHTML = `<div class="imgv-bar"><button data-z="close" class="docv-back" title="Zurück zur E-Mail (Esc)">← Zurück zur E-Mail</button>
+    <span class="imgv-name">${esc(name)}</span>
+    <button data-z="print" title="Drucken">Drucken</button>
+    <a class="imgv-btn" href="${esc(dl || src)}" download="${esc(name)}" title="Auf dem Gerät speichern">Herunterladen</a>
+    <button data-z="close" title="Schließen (Esc)" class="imgv-x">✕</button></div>
+    <div class="docv-stage"><iframe title="${esc(name)}"></iframe></div>`;
+  document.body.appendChild(ov);
+  const fr = ov.querySelector("iframe");
+  const close = () => { ov.remove(); document.removeEventListener("keydown", key, true); };
+  ov._close = close;
+  const key = e => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(); } };
+  document.addEventListener("keydown", key, true);
+  fr.addEventListener("load", () => {
+    // Esc auch, wenn der Text in der Vorschau angeklickt wurde (bei PDFs fängt die Vorschau die Tasten selbst ab)
+    try { fr.contentDocument && fr.contentDocument.addEventListener("keydown", key, true); } catch {}
+  });
+  fr.src = src;
+  ov.querySelector(".imgv-bar").onclick = e => {
+    const z = e.target.dataset && e.target.dataset.z; if (!z) return;
+    if (z === "close") close();
+    else if (z === "print") {
+      try { fr.contentWindow.focus(); fr.contentWindow.print(); }
+      catch { toast("Zum Drucken bitte das Drucker-Symbol in der Vorschau nutzen.", true); }
+    }
+  };
 }
 function withToken(d) { if (d && typeof d.html === "string") d.html = d.html.split("__BMT__").join(encodeURIComponent(window.BM_TOKEN || "")); return d; }
 function findMsg(d) { return S.msgs.find(m => m.acc === d.acc && m.folder === d.folder && m.uid === d.uid) || { acc: d.acc, folder: d.folder, uid: d.uid, flagged: d.flagged, seen: true }; }
@@ -1969,6 +2055,9 @@ function bindUI() {
     if (e.key === "Escape") { hideMenus(); closeModal(); document.getElementById("app").classList.remove("fullread"); return; }
     if (typing || !$("#modal").hidden) return;
     if (e.key === "Delete") { const m = selectedMsgs(); if (m.length) { e.preventDefault(); doDelete(m); } }
+    else if (["PageDown", "PageUp", " ", "Home", "End"].includes(e.key) && !$(".imgv") && !e.target.closest("#list,#nav,button,a")) {
+      if (scrollMail(e.key === " " ? "PageDown" : e.key, e.key === " " && e.shiftKey)) e.preventDefault();
+    }
     else if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); step(1); }
     else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); step(-1); }
     else if (e.key === "r" && S.curMsg) compose(e.shiftKey ? "replyall" : "reply");
@@ -1990,6 +2079,7 @@ function step(d) {
 // ---------------------------------------------------------------- Handy: Zurück-Taste, Wischen, langes Drücken
 window.bmBack = function () {
   const app = appEl();
+  if ($(".imgv")) { closeViewers(); return true; }
   if (openMenuEl || !$("#selMenu").hidden || !$("#searchOpts").hidden) { hideMenus(); return true; }
   if (!$("#modal").hidden) { closeModal(); return true; }
   if (app.classList.contains("nav-open")) { app.classList.remove("nav-open"); return true; }

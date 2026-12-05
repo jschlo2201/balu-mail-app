@@ -95,6 +95,7 @@ i[data-i]{display:inline-flex}
 #viewTitle{font-weight:600;color:#333;font-size:14px}
 #list{flex:1;overflow-y:auto;outline:none}
 #readPane,#composePane{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+#readPane{overflow-y:auto}   /* viele Anhänge/Einladung im Kopf: dann scrollt der ganze Lesebereich */
 #app.fullread #listPane{display:none}
 
 /* ---------- Mailliste ---------- */
@@ -153,7 +154,7 @@ i[data-i]{display:inline-flex}
 .rd-detail-box{background:#f6f8fb;border-radius:10px;padding:8px 12px;margin:0 0 8px;font-size:13px;color:#333}
 .rd-detail-box div{margin:2px 0}
 .rd-detail-box b{display:inline-block;width:70px;color:#666;font-weight:500}
-.atts{display:flex;flex-wrap:wrap;gap:8px;padding:4px 0 10px}
+.atts{display:flex;flex-wrap:wrap;gap:8px;padding:4px 0 10px;max-height:116px;overflow-y:auto}
 .att{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;color:#333;text-decoration:none;max-width:260px}
 .att:hover{background:var(--blue-hover);border-color:#c7d7f2}
 .att .an{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -161,7 +162,7 @@ i[data-i]{display:inline-flex}
 .remote-bar{display:flex;align-items:center;gap:10px;background:#f6f8fb;border-radius:10px;padding:7px 12px;margin:0 0 8px;font-size:13px;color:#444}
 .remote-bar button{color:var(--blue-text);font-weight:500}
 .rd-body{flex:1;border:0;width:100%;border-top:1px solid var(--line)}
-.rd-wrap{flex:1;display:flex;flex-direction:column;min-height:0;padding:0 2px 0 12px}
+.rd-wrap{flex:1;display:flex;flex-direction:column;min-height:min(320px,55vh);padding:0 2px 0 12px}
 
 /* ---------- Verfassen ---------- */
 .cp-head{display:flex;align-items:center;gap:12px;padding:12px 14px 10px 18px;border-bottom:1px solid var(--line)}
@@ -339,6 +340,13 @@ input.secret{-webkit-text-security:disc}
 .imgv-stage:active{cursor:grabbing}
 .imgv-stage img{max-width:none;max-height:none;transform-origin:center center;box-shadow:0 4px 30px rgba(0,0,0,.5);background:#fff}
 .imgv-err{color:#fff;font-size:15px}
+.docv{background:#3b3f45}
+.docv .imgv-bar button.docv-back{background:#1a6fe6;font-weight:500}
+.docv .imgv-bar button.docv-back:hover{background:#3d86ee}
+.docv .imgv-name{margin-left:8px}
+.docv-stage{flex:1;display:flex;min-height:0}
+.docv-stage iframe{flex:1;border:0;background:#fff;width:100%;height:100%}
+@media (max-width:760px){.docv .imgv-name{order:5;flex-basis:100%}}
 
 /* Mail-Zoom */
 .rd-zoom{display:inline-flex;align-items:center;gap:0;margin-right:4px}
