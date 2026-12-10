@@ -4,6 +4,8 @@
 
 Balu-Mail ist kostenlos und verbindet sich **direkt** mit Ihrem E-Mail-Anbieter (GMX, WEB.DE, Gmail, Outlook, T-Online, iCloud …). Es gibt keinen Balu-Mail-Server, der Ihre Mails oder Passwörter sieht.
 
+Startseite und Datenschutzerklärung: https://balumail.schl0ss3r.de
+
 ---
 
 ## Herunterladen
