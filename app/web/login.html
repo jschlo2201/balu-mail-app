@@ -44,6 +44,12 @@
   </form>
 </div>
 <script>
+// Per Authy angemeldet: kein Code nötig, nur das Passwort zum Entschlüsseln (nach einem Neustart des Servers)
+if ("__AUTHY__" === "1") {
+  const c = document.getElementById("code"); c.required = false; c.hidden = true;
+  document.querySelector(".box p").textContent = "Per Authy angemeldet. Balu-Mail wurde neu gestartet – bitte einmal das Balu-Mail-Passwort eingeben.";
+  document.querySelector(".small").textContent = "Danach geht es bis zum nächsten Neustart ohne Passwort.";
+}
 document.getElementById("f").onsubmit = async e => {
   e.preventDefault();
   const err = document.getElementById("err"), go = document.getElementById("go");

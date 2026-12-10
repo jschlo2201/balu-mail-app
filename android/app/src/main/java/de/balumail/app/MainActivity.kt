@@ -291,6 +291,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // Seite über Vorder-/Hintergrund informieren (visibilitychange) und beim Zurückkehren gleich nach
+    // Updates und neuen Mails sehen lassen – auch wenn die Seite das Zurückkehren selbst nicht bemerkt
+    override fun onResume() {
+        super.onResume()
+        if (!::web.isInitialized) return
+        web.onResume()
+        web.evaluateJavascript("window.bmResume && window.bmResume()", null)
+    }
+
+    override fun onPause() {
+        if (::web.isInitialized) web.onPause()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()

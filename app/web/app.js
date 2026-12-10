@@ -14,6 +14,12 @@ const appEl = () => document.getElementById("app");
 
 // ---------------------------------------------------------------- Symbole
 const P = {
+  help: "M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z",
+  chev: "M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z",
+  warn: "M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z",
+  lock: "M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z",
+  devices: "M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4V6zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z",
+  apps: "M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z",
   menu: "M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z",
   search: "M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
   tune: "M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z",
@@ -64,7 +70,7 @@ async function api(path, opts = {}) {
   const r = await fetch(path, o);
   let j; try { j = await r.json(); } catch { j = {}; }
   if (r.status === 401 && S.info && S.info.server) { location.reload(); throw new Error("Bitte erneut anmelden"); }
-  if (!r.ok || j.error) throw new Error(j.error || ("Fehler " + r.status));
+  if (!r.ok || j.error) { const e = new Error(j.error || ("Fehler " + r.status)); e.net = !!j.net; e.status = r.status; throw e; }
   return j;
 }
 const qs = o => Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
@@ -75,7 +81,7 @@ const S = {
   view: { type: "inbox", acc: null, folder: "INBOX" }, // acc=null => alle Konten
   msgs: [], pages: {}, totals: {},
   sel: new Set(), cur: null, curMsg: null,
-  q: "", scope: "view", collapsed: JSON.parse(localStorageGet("bm_collapsed") || "{}"),
+  q: "", scope: "view", allFolders: localStorageGet("bm_sall") === "1", collapsed: JSON.parse(localStorageGet("bm_collapsed") || "{}"),
   loading: false,
 };
 function localStorageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
@@ -144,6 +150,10 @@ async function init() {
   hydrateIcons();
   if (window.Fun) await Fun.load();
   try { S.info = await api("/api/info"); } catch (e) { toast(e.message, true); }
+  if (S.info.server) {   // Webseite: „Ordner“ offen, die einzelnen Postfächer starten eingeklappt
+    S.collapsed.folders = false; S.accsClosed = true;
+    for (const k of Object.keys(S.collapsed)) if (k.startsWith("acc_")) delete S.collapsed[k];
+  }
   loadComposeDefaults();
   $("#demoBadge").hidden = !S.info.demo;
   await loadAccounts();
@@ -152,17 +162,21 @@ async function init() {
   if (window.Kal) Kal.reminders.start();
   if (!S.accounts.length) { renderNav(); renderList(); renderEmpty(); openAccounts(true); return; }
   if (loadCache()) { renderNav(); renderList(); renderEmpty(); }   // sofort den letzten Stand zeigen, dann auffrischen
-  await refreshAll(true);
+  await refreshAll(true, true);
   if (!S.cur && !C) renderEmpty();
-  updatePoll();
-  setInterval(() => { refreshAll(false); updatePoll(); }, 60000);
-  // Beim Zurückkehren ins Fenster nach Updates sehen (höchstens alle 10 Minuten)
-  let lastUpdCheck = Date.now();
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden || Date.now() - lastUpdCheck < 600000 || !U.st || !U.st.configured) return;
-    lastUpdCheck = Date.now();
-    api("/api/update/check", { body: {} }).then(() => setTimeout(updatePoll, 8000)).catch(() => {});
-  });
+  autoUpdCheck();
+  // Jede Minute auffrischen. Liegt der letzte Durchlauf länger zurück, stand das Gerät im Standby
+  // (Handy: Timer ruhen) – dann gleich nach Updates sehen.
+  let tick = Date.now();
+  setInterval(() => {
+    const now = Date.now(), wach = now - tick > 180000; tick = now;
+    refreshAll(false, true); updatePoll(); if (wach) autoUpdCheck();
+  }, 60000);
+  // Beim Zurückkehren in die App bzw. ins Fenster gleich nach Updates sehen (Balu-Mail bremst auf alle 2 Minuten)
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) autoUpdCheck(); });
+  window.addEventListener("focus", () => autoUpdCheck());
+  // Die Android-App meldet das Zurückkehren zusätzlich selbst (unabhängig davon, ob die Seite es mitbekommt)
+  window.bmResume = () => { autoUpdCheck(); refreshAll(false, true); };
   handleLaunch(window.BM_LAUNCH);
 }
 
@@ -240,23 +254,6 @@ function openMailto(url) {
 }
 window.bmMailto = openMailto;
 
-// .eml-Datei im Browser öffnen (Webseite und Programm)
-function pickEml() {
-  const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".eml,message/rfc822";
-  inp.onchange = async () => {
-    const f = inp.files[0]; if (!f) return;
-    if (f.size > 40 * 1048576) return toast("Die Datei ist größer als 40 MB.", true);
-    const data = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result.split(",")[1]); fr.readAsDataURL(f); });
-    try {
-      const d = await api("/api/eml/upload", { body: { name: f.name, data } });
-      S.cur = null; S.curMsg = d; closeCompose(); closeModal();
-      if (isMobile()) appEl().classList.add("reading");
-      renderMsg(d, false);
-    } catch (e) { toast(e.message, true); }
-  };
-  inp.click();
-}
-
 // .eml-Datei anzeigen (Doppelklick im Explorer)
 async function openEml(path) {
   try {
@@ -274,8 +271,37 @@ async function loadAccounts() {
 async function loadFolders() {
   await Promise.all(S.accounts.map(async a => {
     try { S.folders[a.id] = await api("/api/folders?" + qs({ acc: a.id })); }
-    catch (e) { S.folders[a.id] = S.folders[a.id] || []; toast(`${a.email}: ${e.message}`, true); }
+    catch (e) { S.folders[a.id] = S.folders[a.id] || []; accFail(a.id, e); }
   }));
+}
+
+// ---- Abruffehler je Konto
+// Automatische Abrufe (beim Start und jede Minute) melden kurze Verbindungsprobleme nicht – auf dem Handy
+// sind sie normal (es wacht auf, das WLAN wechselt). Gemeldet wird erst, wenn ein Konto 15 Minuten lang
+// nicht erreichbar ist; andere Fehler (z. B. Anmeldung abgelehnt) einmal je Fehlerphase statt jede Minute.
+// Abrufe von Hand (Aktualisieren, Suche, Ordnerwechsel) melden sofort – alle Konten in einer Meldung.
+const AE = { st: {}, quiet: 0, round: null };
+function accFail(accId, e) {
+  const now = Date.now();
+  let s = AE.st[accId];
+  if (!s || now - s.last > 5 * 60000) s = AE.st[accId] = { since: now };
+  s.last = now; s.msg = e.message || String(e); s.net = !!e.net;
+  if (AE.round) AE.round.add(accId); else accReport([accId], true);
+}
+function accFine(accId) { delete AE.st[accId]; }
+function accReport(ids, manual) {
+  const now = Date.now();
+  const due = [...new Set(ids)].filter(id => {
+    const s = AE.st[id];
+    if (!s) return false;
+    if (manual) return true;
+    if (s.shown === s.msg) return false;                 // diese Fehlerphase wurde schon gemeldet
+    return !s.net || now - s.since > 15 * 60000;
+  });
+  if (!due.length) return;
+  const by = {};
+  due.forEach(id => { const s = AE.st[id]; s.shown = s.msg; (by[s.msg] = by[s.msg] || []).push(accOf(id).email || id); });
+  toast(Object.entries(by).map(([m, l]) => `${l.join(", ")}: ${m}`).join(" · "), true);
 }
 
 let syncRev = -1;
@@ -289,17 +315,25 @@ async function checkSync() {
   } catch {}
   return false;
 }
-async function refreshAll(first) {
+// quiet: automatischer Abruf (Start, jede Minute) – Abruffehler nur melden, wenn sie anhalten (siehe accReport)
+async function refreshAll(first, quiet) {
   const r = $(".refresh"); r && r.classList.add("spin");
-  if (await checkSync() && !first) toast("Mit dem anderen Gerät abgeglichen");
-  const before = inboxUnreadTotal();
-  if (first && !S.q) await showCachedList(viewSources());   // vom Hintergrunddienst vorgeladene Mails sofort zeigen
-  const keep = !first || S.msgs.length > 0;            // beim Start mit Zwischenspeicher: Liste nicht leeren
-  if (S.view.type === "drafts" || S.view.type === "sent") { await loadFolders(); renderNav(); await loadList(keep); }
-  else await Promise.all([loadFolders().then(renderNav), loadList(keep)]);   // Ordner und Mails gleichzeitig laden
-  saveCache();
-  r && r.classList.remove("spin");
-  if (!first && window.Fun) Fun.checkNew(before, inboxUnreadTotal());
+  const round = new Set(), outer = AE.round;
+  AE.round = round;
+  try {
+    if (await checkSync() && !first) toast("Mit dem anderen Gerät abgeglichen");
+    const before = inboxUnreadTotal();
+    if (first && !S.q) await showCachedList(viewSources());   // vom Hintergrunddienst vorgeladene Mails sofort zeigen
+    const keep = !first || S.msgs.length > 0;            // beim Start mit Zwischenspeicher: Liste nicht leeren
+    if (S.view.type === "drafts" || S.view.type === "sent") { await loadFolders(); renderNav(); await loadList(keep); }
+    else await Promise.all([loadFolders().then(renderNav), loadList(keep)]);   // Ordner und Mails gleichzeitig laden
+    saveCache();
+    if (!first && window.Fun) Fun.checkNew(before, inboxUnreadTotal());
+  } finally {
+    AE.round = outer;
+    r && r.classList.remove("spin");
+  }
+  accReport([...round], !quiet);
 }
 
 // Zwischenspeicher für den schnellen Start (nur App/Handy – nicht auf der Webseite, die evtl. an fremden Geräten läuft)
@@ -359,7 +393,7 @@ function renderNav() {
   h += `<div class="nav-head" data-tog="folders">Ordner ${ic(foldersOpen ? "up" : "down")}</div>`;
   if (foldersOpen) {
     for (const a of S.accounts) {
-      const open = !S.collapsed["acc_" + a.id];
+      const open = accOpen(a.id);
       if (multi) h += `<div class="nav-acc" data-tog="acc_${a.id}" draggable="true" data-accdrag="${a.id}" title="Zum Umsortieren ziehen"><span class="tw">${ic(open ? "caretdown" : "caretright")}</span><span class="dot" style="background:${a.color};width:9px;height:9px;border-radius:50%"></span><span class="lbl">${esc(a.email)}</span></div>`;
       if (multi && !open) continue;
       h += folderTree(a);
@@ -367,6 +401,7 @@ function renderNav() {
   }
   $("#nav").innerHTML = h;
 }
+function accOpen(id) { const v = S.collapsed["acc_" + id]; return (isMobile() || S.accsClosed) ? v === false : !v; }
 function inboxUnreadTotal() { return S.accounts.reduce((s, a) => s + unreadOf(a.id, "inbox"), 0); }
 function inboxPath(accId) { const f = (S.folders[accId] || []).find(x => x.special === "inbox"); return f ? f.path : "INBOX"; }
 
@@ -424,8 +459,18 @@ function setView(v) {
 }
 
 // ---------------------------------------------------------------- Liste
+// Gmail-„Alle Nachrichten“ enthält jede Mail ein zweites Mal – bei „In allen Ordnern“ überspringen
+const ALLMAIL_RE = /^\[(gmail|google mail)\]\/(alle nachrichten|all mail)$/i;
 function viewSources() {
   const v = S.view;
+  if (S.q && S.allFolders) {
+    // In einer Ordneransicht: alle Ordner dieses Kontos, sonst alle Ordner aller Konten
+    const accs = v.type === "folder" && v.acc ? [v.acc] : S.accounts.map(a => a.id);
+    return accs.flatMap(acc => {
+      const fs = (S.folders[acc] || []).filter(f => !f.noselect && !ALLMAIL_RE.test(f.path));
+      return fs.length ? fs.map(f => ({ acc, folder: f.path, filter: null, all: true })) : [{ acc, folder: inboxPath(acc), filter: null, all: true }];
+    });
+  }
   if (v.type === "folder") return [{ acc: v.acc, folder: v.folder, filter: null }];
   if (v.type === "drafts" || v.type === "sent") {
     return S.accounts.map(a => ({ acc: a.id, folder: ((S.folders[a.id] || []).find(f => f.special === v.type) || {}).path, filter: null })).filter(x => x.folder);
@@ -435,7 +480,7 @@ function viewSources() {
 }
 function viewTitle() {
   const v = S.view;
-  if (S.q) return `Suche: „${S.q}“`;
+  if (S.q) return `Suche: „${S.q}“` + (S.allFolders ? " · alle Ordner" : "");
   if (v.type === "inbox") return "Posteingang";
   if (v.type === "unread") return "Ungelesen";
   if (v.type === "flagged") return "Favoriten";
@@ -467,8 +512,20 @@ async function loadList(keep) {
   const vAtStart = S.view, partial = [];
   const results = await Promise.all(srcs.map(async s => {
     let r;
-    try { r = await api("/api/messages?" + qs({ acc: s.acc, folder: s.folder, filter: scopeFilter || s.filter, q: S.q, page: 0 })); }
-    catch (e) { toast(`${accOf(s.acc).email || ""}: ${e.message}`, true); r = { items: [], total: 0 }; }
+    try {
+      r = await api("/api/messages?" + qs({ acc: s.acc, folder: s.folder, filter: scopeFilter || s.filter, q: S.q, page: 0 }));
+      // Server hatte keine Verbindung und liefert den letzten Stand – als Abruffehler zählen
+      if (r.stale && s.all) r = { items: [], total: 0 };
+      else if (r.stale) accFail(s.acc, { message: r.net_error || "Keine Verbindung zum Mail-Server", net: true });
+      else if (!S.q) accFine(s.acc);
+    } catch (e) {
+      // Suche über alle Ordner: ein einzelner Ordner mit Fehler soll das Konto nicht als gestört melden
+      if (s.all) return { items: [], total: 0 };
+      accFail(s.acc, e);
+      // Bei einem Fehler die bisher gezeigten Mails dieses Kontos behalten, statt sie verschwinden zu lassen
+      const old = keep && !S.q ? S.msgs.filter(m => m.acc === s.acc && m.folder === s.folder) : [];
+      r = { items: old, total: S.totals[s.acc + "|" + s.folder] || old.length };
+    }
     // Ohne vorhandene Liste: schnelle Konten schon anzeigen, während langsame noch laden
     if (!keep && S.view === vAtStart && srcs.length > 1 && r.items.length) {
       partial.push(...r.items);
@@ -527,12 +584,17 @@ function renderList() {
             <button class="hbtn" data-h="read" title="${m.seen ? "Als ungelesen markieren" : "Als gelesen markieren"}"><span class="ring ${m.seen ? "" : "full"}"></span></button>
             <button class="hbtn" data-h="delete" title="Löschen">${ic("delete")}</button>
           </span></div>
-        <div class="r2"><span class="subj" title="${esc(m.subject)}">${esc(m.subject || "(kein Betreff)")}</span>
+        <div class="r2">${S.q && S.allFolders ? `<span class="ftag" title="${esc(folderName(m))}">${esc(folderName(m))}</span>` : ""}<span class="subj" title="${esc(m.subject)}">${esc(m.subject || "(kein Betreff)")}</span>
           ${m.attachment ? `<span class="clip">${ic("attach")}</span>` : ""}
           <button class="star ${m.flagged ? "on" : ""}" data-h="star" title="${m.flagged ? "Favorit entfernen" : "Als Favorit markieren"}">${ic(m.flagged ? "starfill" : "star")}</button></div>
       </div></div>`;
   }).join("") + (hasMore() ? `<div class="list-more" data-more>Weitere E-Mails laden</div>` : "");
   updateActionbar();
+}
+
+function folderName(m) {
+  const f = (S.folders[m.acc] || []).find(x => x.path === m.folder) || { path: m.folder };
+  return f.special === "inbox" ? "Posteingang" : folderLabel(f);
 }
 
 function selectedMsgs() {
@@ -1145,219 +1207,6 @@ function accGripDrag(box) {
     window.addEventListener("pointermove", move, { passive: false }); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
   });
 }
-// ---------------------------------------------------------------- Einstellungen (ein Fenster, mehrere Bereiche)
-const SET_TABS = [
-  ["konten", "Konten", "add"], ["allgemein", "Allgemein", "settings"], ["schreiben", "Schreiben", "drafts"],
-  ["benachr", "Benachrichtigungen", "inbox"], ["kalender", "Kalender", "calendar"], ["abgleich", "Abgleich", "refresh"],
-  ["zugang", "Google & Microsoft", "lock"], ["updates", "Updates", "download"], ["hilfe", "Hilfe", "help"]];
-let SET_TAB = "konten";
-function openAccounts(addNow) { openSettings("konten"); if (addNow && !S.accounts.length) firstStart(); }
-function openSettingsGeneral() { openSettings("allgemein"); }
-function openSettings(tab) {
-  SET_TAB = tab || SET_TAB || "konten";
-  const isAndroid = document.documentElement.classList.contains("android");
-  const tabs = SET_TABS.filter(t => t[0] !== "benachr" || isAndroid || S.info.server || true);
-  modal(`<div class="set-wrap"><div class="set-top"><h2>Einstellungen</h2><button class="icon-btn" data-close title="Schließen">✕</button></div>
-    <nav class="set-nav">${tabs.map(t => `<button data-tab="${t[0]}" class="${t[0] === SET_TAB ? "on" : ""}">${esc(t[1])}</button>`).join("")}</nav>
-    <div class="set-body" id="setBody"><div class="list-loading">Wird geladen …</div></div></div>`);
-  $("#modalBox").classList.add("wide");
-  $$(".set-nav [data-tab]").forEach(b => b.onclick = () => openSettings(b.dataset.tab));
-  const body = $("#setBody");
-  const run = { konten: setKonten, allgemein: setAllgemein, schreiben: setSchreiben, benachr: setBenachr, kalender: setKalender,
-                abgleich: setAbgleich, zugang: setZugang, updates: setUpdates, hilfe: setHilfe }[SET_TAB] || setKonten;
-  Promise.resolve(run(body)).catch(e => { body.innerHTML = `<div class="msg-err">${esc(e.message)}</div>`; });
-}
-const setSaveBtn = (label = "Speichern") => `<div class="row-btns"><button class="btn primary" id="setSave">${label}</button></div>`;
-const help = t => `<div class="hint">${t}</div>`;
-
-// --- Konten
-function setKonten(body) {
-  const n = S.accounts.length;
-  const list = S.accounts.map((a, i) => `<div class="acc-row" data-id="${a.id}">${n > 1 ? `<span class="acc-grip" title="Zum Umsortieren ziehen">⋮⋮</span>` : ""}<span class="dot" style="width:12px;height:12px;border-radius:50%;background:${a.color}"></span>
-    <span class="lbl" title="${esc(a.email)}">${esc(a.email)}${i === 0 && n > 1 ? ` <span class="acc-std">Standard-Absender</span>` : ""}<small>${esc(a.imap_host || "")}${a.identities && a.identities.length ? " · weitere Adressen: " + esc(a.identities.join(", ")) : ""}</small></span>
-    ${n > 1 ? `<span class="acc-move"><button class="btn ghost" data-up="${i}" title="Nach oben" ${i ? "" : "disabled"}>▲</button><button class="btn ghost" data-down="${i}" title="Nach unten" ${i < n - 1 ? "" : "disabled"}>▼</button></span>` : ""}
-    <button class="btn ghost" data-edit="${a.id}">Bearbeiten</button><button class="btn ghost danger" data-del="${a.id}">Entfernen</button></div>`).join("");
-  body.innerHTML = `<h3>E-Mail-Konten</h3>
-    ${S.info.demo ? `<p class="msg-err">Im Demo-Modus werden Beispielkonten angezeigt. Echte Konten richten Sie im normalen Modus ein.</p>` : ""}
-    ${help(n > 1 ? "Reihenfolge ändern: mit ▲▼ oder am Griff ⋮⋮ ziehen. Das oberste Konto ist der <b>Standard-Absender</b> für neue E-Mails." : "Hier richten Sie Ihre E-Mail-Adressen ein. Sie können beliebig viele Konten verschiedener Anbieter hinzufügen.")}
-    <div class="acc-list">${list || `<p style="color:#666">Noch keine Konten eingerichtet.</p>`}</div>
-    <div class="row-btns" style="justify-content:flex-start;gap:8px"><button class="btn primary" id="accAdd">${ic("add", 'style="width:18px;height:18px"')} Konto hinzufügen</button>
-      ${n ? "" : `<button class="btn ghost" id="accJoin">🔄 Von einem anderen Gerät übernehmen</button>`}</div>`;
-  hydrateIcons(body);
-  $("#accAdd").onclick = () => accountForm();
-  const j = $("#accJoin"); if (j) j.onclick = () => syncJoin();
-  $$("[data-edit]", body).forEach(b => b.onclick = () => accountForm(accOf(b.dataset.edit)));
-  const ids = () => S.accounts.map(a => a.id);
-  const swap = (i, k) => { const o = ids(); [o[i], o[k]] = [o[k], o[i]]; saveAccOrder(o); };
-  $$("[data-up]", body).forEach(b => b.onclick = () => { const i = +b.dataset.up; if (i > 0) swap(i, i - 1); });
-  $$("[data-down]", body).forEach(b => b.onclick = () => { const i = +b.dataset.down; if (i < S.accounts.length - 1) swap(i, i + 1); });
-  accGripDrag($(".acc-list", body));
-  $$("[data-del]", body).forEach(b => b.onclick = async () => {
-    if (!confirm("Konto wirklich aus Balu-Mail entfernen? Ihre E-Mails beim Anbieter bleiben erhalten – Balu-Mail zeigt sie nur nicht mehr an.")) return;
-    try { await api("/api/accounts/delete", { body: { id: b.dataset.del } }); await loadAccounts(); delete S.folders[b.dataset.del]; setView({ type: "inbox", acc: null, folder: "INBOX" }); openSettings("konten"); }
-    catch (e) { toast(e.message, true); }
-  });
-}
-
-// --- Allgemein
-async function setAllgemein(body) {
-  const st = await api("/api/settings");
-  const win = S.info.windows && !document.documentElement.classList.contains("android");
-  body.innerHTML = `${logoSettingsHtml(st)}
-    ${window.Fun ? Fun.settingsHtml() : ""}
-    ${win ? `<div class="settings-sec"><h3>Standard-E-Mail-Programm</h3>
-      ${help("Damit Links wie „E-Mail senden“ auf Webseiten und gespeicherte .eml-Dateien in Balu-Mail öffnen, in den Windows-Einstellungen bei <b>MAILTO</b> und <b>.eml</b> jeweils „Balu-Mail“ auswählen.")}
-      <button class="btn ghost" id="sDefault" style="border:1px solid #cdd8ea;margin-top:8px">Windows-Standard-Apps öffnen</button></div>` : ""}
-    ${setSaveBtn()}`;
-  body.firstElementChild && body.firstElementChild.classList.remove("settings-sec");
-  bindLogoSettings();
-  const sd = $("#sDefault"); if (sd) sd.onclick = () => api("/api/default-apps", { body: {} }).catch(err => toast(err.message, true));
-  $("#setSave").onclick = async () => {
-    const b = {};
-    if (window.Fun) b.fun = Fun.readSettings();
-    const lg = pickedLogo(); if (lg && lg !== (st.logo || "balu")) b.logo = lg;
-    try { await api("/api/settings", { body: b }); } catch (e) { return toast(e.message, true); }
-    if (b.logo) applyLogo(b.logo);
-    if (window.Fun) { Fun.set(b.fun); S.curMsg && !C ? renderMsg(S.curMsg) : (!C && renderEmpty()); }
-    toast("Gespeichert");
-  };
-}
-
-// --- Schreiben
-async function setSchreiben(body) {
-  const st = await api("/api/settings"), c = st.compose || {};
-  body.innerHTML = `<h3>Beim Schreiben voreingestellt</h3>
-    ${help("Diese Häkchen sind bei jeder neuen E-Mail gesetzt und lassen sich dort einzeln abwählen. Die Einstellung gilt auf allen Ihren Geräten.")}
-    <label class="opt-chk"><input type="checkbox" id="sPrio" ${c.prio ? "checked" : ""}> <span><b>Hohe Priorität</b><br><small>Die E-Mail wird beim Empfänger als wichtig markiert.</small></span></label>
-    <label class="opt-chk"><input type="checkbox" id="sDsn" ${c.dsn !== false ? "checked" : ""}> <span><b>Übermittlungsbestätigung</b><br><small>Der Mailserver des Empfängers meldet, dass die E-Mail angekommen ist. Nicht jeder Anbieter unterstützt das.</small></span></label>
-    <label class="opt-chk"><input type="checkbox" id="sMdn" ${c.mdn !== false ? "checked" : ""}> <span><b>Lesebestätigung</b><br><small>Der Empfänger wird gefragt, ob er das Lesen bestätigen möchte – er kann ablehnen.</small></span></label>
-    <div class="settings-sec"><h3>Entwürfe</h3>${help("Angefangene E-Mails speichert Balu-Mail automatisch im Ordner „Entwürfe“ – alle 20 Sekunden und sobald Sie woanders hinklicken. Über „Bearbeiten“ schreiben Sie dort weiter.")}</div>
-    ${setSaveBtn()}`;
-  $("#setSave").onclick = async () => {
-    const compose = { prio: $("#sPrio").checked, dsn: $("#sDsn").checked, mdn: $("#sMdn").checked };
-    try { await api("/api/settings", { body: { compose } }); CDEF = compose; toast("Gespeichert"); } catch (e) { toast(e.message, true); }
-  };
-}
-
-// --- Benachrichtigungen (Handy)
-async function setBenachr(body) {
-  const st = await api("/api/settings"), iv = st.notify_intervals || {}, def = st.notify_default || 900;
-  const opts = [[120, "alle 2 Minuten"], [300, "alle 5 Minuten"], [900, "alle 15 Minuten"], [1800, "alle 30 Minuten"], [3600, "jede Stunde"], [86400, "nie (nur beim Öffnen)"]];
-  body.innerHTML = `<h3>Neue E-Mails melden</h3>
-    ${help("Gilt für die <b>Handy-App</b>: Sie prüft im Hintergrund, ob neue E-Mails da sind, und zeigt eine Benachrichtigung mit Absender und Betreff. Häufiges Prüfen braucht etwas mehr Akku. Die Einstellung wird auf alle Geräte übertragen.")}
-    <div class="form">${S.accounts.map(a => `<label>${esc(a.email)}</label><select data-iv="${esc(a.email.toLowerCase())}">${opts.map(o => `<option value="${o[0]}" ${(+(iv[a.email.toLowerCase()] || def)) === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`).join("") || `<p style="color:#666">Noch keine Konten eingerichtet.</p>`}</div>
-    ${help("Damit die Benachrichtigungen ankommen, muss Balu-Mail in den Android-Einstellungen Benachrichtigungen senden dürfen und vom Akku-Sparen ausgenommen sein (Einstellungen → Apps → Balu-Mail → Akku → „Nicht eingeschränkt“).")}
-    ${setSaveBtn()}`;
-  $("#setSave").onclick = async () => {
-    const out = {}; $$("[data-iv]", body).forEach(s => { out[s.dataset.iv] = +s.value; });
-    try { await api("/api/settings", { body: { notify_intervals: out } }); toast("Gespeichert"); } catch (e) { toast(e.message, true); }
-  };
-}
-
-// --- Kalender
-async function setKalender(body) {
-  const st = await api("/api/settings"), l = st.laender || {};
-  body.innerHTML = `<h3>Feiertage</h3>
-    ${help("Balu-Mail zeigt die gesetzlichen Feiertage im Kalender an. Wählen Sie Ihr Bundesland, damit auch die regionalen Feiertage (z. B. Fronleichnam, Reformationstag) stimmen.")}
-    <div class="form"><label for="sLand">Bundesland</label><select id="sLand">${Object.entries(l).map(([k, v]) => `<option value="${k}" ${k === (st.feiertage_land || "") ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
-    <div class="settings-sec"><h3>Weitere Kalender</h3>
-      ${help("Kalender Ihrer E-Mail-Adressen, den Google-Kalender und Internet-Kalender (Müllabfuhr, Schulferien, Vereine …) fügen Sie direkt im Kalender hinzu: links auf <b>Kalender</b> → <b>Kalender hinzufügen</b>.")}</div>
-    ${setSaveBtn()}`;
-  $("#setSave").onclick = async () => {
-    try { await api("/api/settings", { body: { feiertage_land: $("#sLand").value } }); toast("Gespeichert"); if (window.Kal && Kal.active) Kal.open(); } catch (e) { toast(e.message, true); }
-  };
-}
-
-// --- Abgleich
-async function setAbgleich(body) {
-  let st = {}; try { st = await api("/api/sync/status"); } catch {}
-  body.innerHTML = `<h3>Mehrere Geräte abgleichen</h3>
-    ${help("Nutzen Sie Balu-Mail am PC, auf dem Handy oder als Webseite, müssen Sie Ihre Konten nur einmal einrichten. Balu-Mail legt die Einstellungen <b>verschlüsselt</b> in einem Ihrer eigenen Postfächer ab (Ordner „Balu-Mail-Sync“) – es gibt keinen fremden Server. Abgeglichen werden Konten, Reihenfolge, Kalender, Voreinstellungen und geschlossene Erinnerungen.")}
-    <div class="code-box" style="text-align:left;margin:12px 0">${st.enabled
-      ? `✔ <b>Aktiv</b> über <b>${esc(st.email)}</b><br><span style="color:#666">Letzter Abgleich: ${esc(fmtAgo(st.last))}</span>${st.error ? `<div class="msg-err">${esc(st.error)}</div>` : ""}`
-      : `Abgleich ist auf diesem Gerät <b>nicht eingerichtet</b>.`}</div>
-    <div class="row-btns" style="justify-content:flex-start"><button class="btn primary" id="sySet">${st.enabled ? "Abgleich verwalten" : "Abgleich einrichten"}</button>
-      ${st.enabled ? "" : `<button class="btn ghost" id="syJoin">Von einem anderen Gerät übernehmen</button>`}</div>`;
-  $("#sySet").onclick = () => openSync();
-  const j = $("#syJoin"); if (j) j.onclick = () => syncJoin();
-}
-
-// --- Google & Microsoft
-async function setZugang(body) {
-  const st = await api("/api/settings");
-  body.innerHTML = `<h3>Microsoft (Outlook, Hotmail, Live, Microsoft 365)</h3>
-    ${help("Microsoft lässt bei diesen Adressen keine Anmeldung mit normalem Passwort mehr zu. Dafür braucht Balu-Mail einmalig eine eigene, kostenlose <b>App-ID</b> von Microsoft. Sie gilt für alle Ihre Microsoft-Adressen und wird auf Ihre Geräte übertragen.")}
-    <div class="form"><label for="sCid">Microsoft-App-ID</label><input id="sCid" value="${esc(st.ms_client_id || "")}" autocomplete="off" name="balu-ms-app-id" spellcheck="false" placeholder="z. B. 1a2b3c4d-1234-5678-9abc-1234567890ab"></div>
-    <div class="hint"><a href="#" id="sHelp" style="color:var(--blue-text)">Schritt-für-Schritt-Anleitung: App-ID bekommen</a></div>
-    <div class="settings-sec"><h3>Google (Gmail und Google-Kalender)</h3>
-    ${help("<b>Gmail-E-Mails</b> brauchen keine Einrichtung hier: Verwenden Sie beim Konto ein <b>App-Passwort</b> (Anleitung unter „Hilfe“). Nur für den <b>Google-Kalender</b> (Termine in beide Richtungen abgleichen) braucht Balu-Mail einen eigenen, kostenlosen Google-Zugang.")}
-    <div class="form"><label for="sGId">Client-ID</label><input id="sGId" value="${esc(st.google_client_id || "")}" placeholder="…apps.googleusercontent.com" autocomplete="off" name="balu-google-id" spellcheck="false">
-      <label for="sGSec">Clientschlüssel</label><input id="sGSec" type="text" class="secret" placeholder="${st.google_secret_set ? "(gespeichert – nur zum Ändern ausfüllen)" : "GOCSPX-…"}" autocomplete="off" name="balu-google-secret" spellcheck="false" oninput="this.dataset.typed=1"></div>
-    <div class="hint"><a href="#" id="sGHelp" style="color:var(--blue-text)">Schritt-für-Schritt-Anleitung: Google-Zugang bekommen</a></div></div>
-    ${setSaveBtn()}`;
-  $("#sHelp").onclick = ev => { ev.preventDefault(); msHelp(); };
-  $("#sGHelp").onclick = ev => { ev.preventDefault(); googleHelp(); };
-  $("#setSave").onclick = async () => {
-    const b = {}, cid = $("#sCid").value.trim();
-    if (cid !== (st.ms_client_id || "")) {
-      if (cid && !/^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i.test(cid))
-        return toast("Die Microsoft-App-ID sieht aus wie 1a2b3c4d-1234-… (keine E-Mail-Adresse). Bitte das Feld leeren oder korrigieren.", true);
-      b.ms_client_id = cid;
-    }
-    const gid = $("#sGId").value.trim(), gsec = $("#sGSec").dataset.typed ? $("#sGSec").value.trim() : "";
-    if (gid !== (st.google_client_id || "") || gsec) { b.google_client_id = gid; if (gsec) b.google_client_secret = gsec; }
-    if (!Object.keys(b).length) return toast("Nichts geändert");
-    try { await api("/api/settings", { body: b }); toast("Gespeichert"); setZugang(body); } catch (e) { toast(e.message, true); }
-  };
-}
-function googleHelp() {
-  modal(`<h2>Google-Zugang für den Kalender (einmalig)</h2>
-    <p style="margin-top:0;color:#444">Damit Balu-Mail Ihre Google-Termine lesen und schreiben darf, braucht es einen eigenen, kostenlosen Zugang bei Google. Das dauert etwa 10 Minuten:</p>
-    <ol style="line-height:1.7;padding-left:20px;margin:0">
-      <li><a href="https://console.cloud.google.com/projectcreate" target="_blank" style="color:var(--blue-text)">Google Cloud Console öffnen</a>, mit Ihrem Google-Konto anmelden und ein <b>neues Projekt</b> „Balu-Mail“ anlegen.</li>
-      <li><a href="https://console.cloud.google.com/apis/library/caldav.googleapis.com" target="_blank" style="color:var(--blue-text)">CalDAV API</a> aufrufen und <b>Aktivieren</b> klicken.</li>
-      <li><a href="https://console.cloud.google.com/auth/overview" target="_blank" style="color:var(--blue-text)">Google Auth Platform</a> → <b>Jetzt starten</b>: App-Name „Balu-Mail“, Ihre E-Mail-Adresse, Zielgruppe <b>Extern</b>.</li>
-      <li>Unter <b>Zielgruppe</b> → <b>Testnutzer</b> Ihre eigene Gmail-Adresse hinzufügen.</li>
-      <li>Unter <b>Clients</b> → <b>Client erstellen</b> → Anwendungstyp <b>Desktop-App</b> → Erstellen.</li>
-      <li><b>Client-ID</b> und <b>Clientschlüssel</b> kopieren und hier einfügen → Speichern.</li>
-      <li>Danach im Kalender: <b>Kalender hinzufügen</b> → Ihr Gmail-Konto → <b>Mit Google anmelden</b>.</li>
-    </ol>
-    <p style="color:#444">Hinweis: Weil der Zugang nur für Sie selbst ist, zeigt Google beim Anmelden „Google hat diese App nicht überprüft“ – dort auf <b>Weiter</b> klicken.</p>
-    <div class="row-btns"><button class="btn ghost" id="ghBack">Zurück</button><button class="btn primary" data-close>Verstanden</button></div>`);
-  $("#ghBack").onclick = () => openSettings("zugang");
-}
-
-// --- Updates
-async function setUpdates(body) {
-  const ust = await updatePoll();
-  body.innerHTML = updateSettingsHtml(ust).replace('class="settings-sec" id="updSec"', 'id="updSec"');
-  bindUpdateSettings();
-  const a = $("#uAuto"); if (a) a.onchange = async () => {
-    try { U.st = await api("/api/update/settings", { body: { auto: a.checked } }); renderUpdateBar(); toast("Gespeichert"); } catch (e) { toast(e.message, true); }
-  };
-}
-
-// --- Hilfe
-function setHilfe(body) {
-  const v = (U.st && U.st.version) || "";
-  body.innerHTML = `<h3>Hilfe</h3>
-    <details class="help-item" open><summary>Erste Schritte</summary><ol>
-      <li><b>Konto hinzufügen:</b> Einstellungen → Konten → „Konto hinzufügen“. Name, E-Mail-Adresse und Passwort eingeben – die Servereinstellungen ergänzt Balu-Mail bei bekannten Anbietern selbst.</li>
-      <li><b>Posteingang:</b> „Posteingang“ links zeigt die Mails aller Konten zusammen; darunter jedes Konto einzeln.</li>
-      <li><b>Weitere Geräte:</b> unter „Abgleich“ einrichten – dann sind Ihre Konten am PC, auf dem Handy und auf der Webseite gleich.</li></ol></details>
-    <details class="help-item"><summary>GMX und WEB.DE: Abruf erlauben</summary><p>Melden Sie sich einmal auf gmx.net bzw. web.de an → <b>Einstellungen</b> → <b>POP3/IMAP Abruf</b> → „Zugriff über POP3 und IMAP erlauben“ einschalten. Ohne das lehnt der Anbieter Balu-Mail ab.</p></details>
-    <details class="help-item"><summary>Gmail: App-Passwort verwenden</summary><ol>
-      <li>Im Google-Konto muss die <b>Bestätigung in zwei Schritten</b> eingeschaltet sein (myaccount.google.com → Sicherheit).</li>
-      <li><a href="https://myaccount.google.com/apppasswords" target="_blank" style="color:var(--blue-text)">App-Passwörter öffnen</a>, Namen „Balu-Mail“ eingeben → Erstellen.</li>
-      <li>Das angezeigte 16-stellige Passwort (ohne Leerzeichen) in Balu-Mail als Passwort eintragen.</li></ol></details>
-    <details class="help-item"><summary>Outlook, Hotmail, Live, Microsoft 365</summary><p>Beim Konto „Anmeldung: Microsoft-Anmeldung“ wählen. Voraussetzung ist eine Microsoft-App-ID unter <b>Google & Microsoft</b> – dort steht eine Schritt-für-Schritt-Anleitung.</p></details>
-    <details class="help-item"><summary>iCloud, Yahoo, AOL</summary><p>Diese Anbieter verlangen ein <b>App-spezifisches Passwort</b>: iCloud unter appleid.apple.com → Anmeldung und Sicherheit; Yahoo/AOL in den Kontoeinstellungen → Sicherheit. Dieses Passwort statt Ihres normalen in Balu-Mail eintragen.</p></details>
-    <details class="help-item"><summary>Andere Anbieter</summary><p>Beim Hinzufügen eines Kontos auf „Servereinstellungen“ klicken und die Angaben Ihres Anbieters eintragen (Posteingang/IMAP meist Port 993, Postausgang/SMTP meist 465 oder 587). Die Werte stehen in der Hilfe Ihres Anbieters unter „IMAP“.</p></details>
-    <details class="help-item"><summary>Datenschutz</summary><p>Balu-Mail verbindet sich direkt mit Ihrem E-Mail-Anbieter. Passwörter werden verschlüsselt auf Ihrem Gerät gespeichert. Für den Abgleich mehrerer Geräte nutzt Balu-Mail nur Ihr eigenes Postfach (verschlüsselt) – es gibt keinen Balu-Mail-Server, der Ihre Daten sieht. Externe Bilder in E-Mails werden erst nach Klick auf „Bilder anzeigen“ geladen, damit Absender nicht sehen, wann Sie eine E-Mail öffnen.</p></details>
-    <details class="help-item"><summary>Windows meldet „Der Computer wurde durch Windows geschützt“</summary><p>Balu-Mail ist ein kleines, privates Projekt ohne gekauftes Herausgeber-Zertifikat. Klicken Sie auf <b>Weitere Informationen</b> → <b>Trotzdem ausführen</b>. Updates spielt Balu-Mail danach selbst ein.</p></details>
-    <p class="hint" style="margin-top:14px">Balu-Mail ${esc(v)} · <a href="https://github.com/jschlo2201/balu-mail-app" target="_blank" style="color:var(--blue-text)">Projektseite mit Downloads</a></p>`;
-}
-
 const PRESETS = [
   [/@gmx\.(de|net|at|ch)$/i, "imap.gmx.net", 993, "mail.gmx.net", 587],
   [/@gmx\.com$/i, "imap.gmx.com", 993, "mail.gmx.com", 587],
@@ -1418,7 +1267,7 @@ function accountForm(a) {
   };
   async function renderMs() {
     let cid = "";
-    try { cid = (await api("/api/settings")).ms_client_id; } catch {}
+    try { const st = await api("/api/settings"); cid = st.ms_client_id || (st.ms_builtin ? "eingebaut" : ""); } catch {}
     const box = $("#fMs");
     if (!cid) {
       box.innerHTML = `<div class="code-box" style="text-align:left">Für Microsoft-Konten wird einmalig eine <b>App-ID</b> benötigt (kostenlos, ca. 5 Minuten).
@@ -1505,13 +1354,11 @@ function accountForm(a) {
 
 function firstStart() {
   modal(`<h2>Willkommen bei Balu-Mail</h2>
-    <p style="color:#444;margin-top:0;line-height:1.5">Balu-Mail zeigt die E-Mails all Ihrer Adressen in einem Programm. Es verbindet sich direkt mit Ihrem Anbieter – Ihre Daten bleiben bei Ihnen.<br>Wie möchten Sie beginnen?</p>
+    <p style="color:#444;margin-top:0">Wie möchten Sie beginnen?</p>
     <div style="display:flex;flex-direction:column;gap:10px">
       <button class="btn primary" id="fsNew" style="justify-content:center;height:44px">${ic("add", 'style="width:18px;height:18px"')} Erstes E-Mail-Konto hinzufügen</button>
       <button class="btn ghost" id="fsJoin" style="justify-content:center;height:44px;border:1px solid #cdd8ea">🔄 Konten von einem anderen Gerät übernehmen</button>
-    </div>
-    <p class="hint" style="margin-top:14px">Gmail, Outlook oder GMX? Vorher kurz in die <a href="#" id="fsHelp" style="color:var(--blue-text)">Hilfe zur Einrichtung</a> schauen – dort steht, was der jeweilige Anbieter braucht.</p>`);
-  $("#fsHelp").onclick = ev => { ev.preventDefault(); openSettings("hilfe"); };
+    </div>`);
   $("#fsNew").onclick = () => accountForm();
   $("#fsJoin").onclick = () => syncJoin();
 }
@@ -1525,15 +1372,15 @@ function fmtAgo(ts) {
 async function openSync() {
   let st; try { st = await api("/api/sync/status"); } catch (e) { return toast(e.message, true); }
   if (st.enabled) {
-    modal(`<h2>Synchronisation</h2>
+    setModal(`${setHead("PC & Handy abgleichen")}
       <div class="code-box" style="text-align:left">✔ <b>Aktiv</b> über <b>${esc(st.email)}</b><br>
         <span style="color:#666">Letzter Abgleich: ${esc(fmtAgo(st.last))}</span>
         ${st.error ? `<div class="msg-err">${esc(st.error)}</div>` : ""}</div>
       <p style="color:#555;font-size:13.5px">Neue, geänderte und gelöschte Konten werden automatisch alle paar Minuten mit Ihren anderen Geräten abgeglichen.
       Auf einem neuen Gerät wählen Sie „Konten von einem anderen Gerät übernehmen“ und geben <b>${esc(st.email)}</b>, dessen Passwort und Ihr Sync-Passwort ein.</p>
       <div class="row-btns"><button class="btn ghost danger" id="syOff">Ausschalten</button><span class="grow"></span><button class="btn ghost" id="syBack">Zurück</button><button class="btn primary" id="syNow">Jetzt abgleichen</button></div>`);
-    $("#syBack").onclick = () => openSettings("abgleich");
-    $("#syOff").onclick = async () => { if (!confirm("Abgleich auf diesem Gerät ausschalten? Ihre Konten bleiben erhalten.")) return; await api("/api/sync/off", { body: {} }); toast("Abgleich ausgeschaltet"); openSettings("abgleich"); };
+    $("#syBack").onclick = () => openSettings();
+    $("#syOff").onclick = async () => { if (!confirm("Synchronisation auf diesem Gerät ausschalten? (Ihre Konten bleiben erhalten.)")) return; await api("/api/sync/off", { body: {} }); toast("Synchronisation ausgeschaltet"); openSettings(); };
     $("#syNow").onclick = async () => {
       $("#syNow").disabled = true; $("#syNow").textContent = "Wird abgeglichen …";
       try { const r = await api("/api/sync/now", { body: {} }); if (r.error) toast(r.error, true); else toast("Abgeglichen"); await loadAccounts(); await refreshAll(false); openSync(); }
@@ -1542,7 +1389,7 @@ async function openSync() {
     return;
   }
   const pwAccs = S.accounts.filter(a => a.auth !== "oauth_ms");
-  modal(`<h2>Synchronisation einrichten</h2>
+  setModal(`${setHead("PC & Handy abgleichen")}
     <p style="color:#444;margin-top:0;font-size:14px">Balu-Mail speichert Ihre Konteneinstellungen <b>verschlüsselt</b> in einem Ihrer Postfächer (eigener Ordner „Balu-Mail-Sync“).
     Alle Ihre Geräte gleichen sich darüber automatisch ab – ohne zusätzlichen Server.</p>
     ${pwAccs.length ? `<div class="form">
@@ -1553,7 +1400,7 @@ async function openSync() {
     </div>` : `<p class="msg-err">Bitte zuerst ein Konto mit Passwort-Anmeldung (z. B. GMX, WEB.DE, Gmail) hinzufügen.</p>`}
     <div id="syMsg"></div>
     <div class="row-btns"><button class="btn ghost" id="syJoin">Von anderem Gerät übernehmen</button><span class="grow"></span><button class="btn ghost" id="syBack">Zurück</button>${pwAccs.length ? `<button class="btn primary" id="syGo">Einrichten</button>` : ""}</div>`);
-  $("#syBack").onclick = () => openSettings("abgleich");
+  $("#syBack").onclick = () => openSettings();
   $("#syJoin").onclick = () => syncJoin();
   const go = $("#syGo");
   if (go) go.onclick = async () => {
@@ -1595,7 +1442,7 @@ function syncJoin() {
   };
 }
 
-function msHelp() {
+function msHelp(back) {
   modal(`<h2>Microsoft-App-ID einrichten (einmalig)</h2>
     <p style="margin-top:0;color:#444">Microsoft erlaubt bei Outlook-, Hotmail- und Live-Adressen keine Anmeldung mit normalem Passwort mehr. Deshalb braucht Balu-Mail eine eigene, kostenlose „App-Registrierung“:</p>
     <ol style="line-height:1.7;padding-left:20px;margin:0">
@@ -1605,9 +1452,9 @@ function msHelp() {
       <li>Links auf <b>Authentifizierung</b> → ganz unten <b>„Öffentliche Clientflows zulassen“</b> auf <b>Ja</b> → Speichern.</li>
       <li>Links auf <b>Übersicht</b> → die <b>Anwendungs-ID (Client)</b> kopieren und in Balu-Mail einfügen.</li>
     </ol>
-    <p style="color:#444">Diese eine App-ID gilt für alle Ihre Microsoft-Adressen. Danach beim Konto „Anmeldung: Microsoft-Anmeldung“ wählen.</p>
-    <div class="row-btns"><button class="btn ghost" id="msBack">Zurück</button><button class="btn primary" data-close>Verstanden</button></div>`);
-  $("#msBack").onclick = () => openSettings("zugang");
+    <p style="color:#444">Diese eine App-ID gilt für alle Ihre Microsoft-Adressen.</p>
+    <div class="row-btns"><button class="btn primary" id="msOk">Verstanden</button></div>`);
+  $("#msOk").onclick = () => back ? back() : closeModal();
 }
 
 // ---------------------------------------------------------------- Programm-Symbol
@@ -1623,20 +1470,339 @@ function applyLogo(id) {
     l.href = `/icons/logos/${id}-${l.sizes && l.sizes.value === "32x32" ? 32 : 192}.png`;
   });
 }
-function logoSettingsHtml(st) {
-  const cur = st.logo || "balu";
-  return `<div class="settings-sec"><h3>Programm-Symbol</h3>
-    <div class="logo-pick" role="radiogroup" aria-label="Programm-Symbol">${(st.logos || Object.keys(LOGO_NAMES)).map(id =>
-      `<button type="button" role="radio" aria-checked="${id === cur}" data-logo="${id}" title="${LOGO_NAMES[id] || id}">
-        <img src="${logoSrc(id)}" alt=""><span>${LOGO_NAMES[id] || id}</span></button>`).join("")}</div>
-    <div class="hint">Gilt für Fenster, Taskleiste, Verknüpfungen und die Handy-App – auf allen abgeglichenen Geräten.</div></div>`;
+// ---------------------------------------------------------------- Einstellungen
+// Übersicht mit Bereichen wie in den Handy-Einstellungen. Jeder Bereich öffnet eine eigene Seite
+// mit „Zurück“. Schalter und Auswahlen speichern sofort, Textfelder über „Speichern“.
+function openAccounts(addNow) { openSettings("konten"); if (addNow && !S.accounts.length) firstStart(); }
+function openSettingsGeneral() { openSettings(); }
+const isPhone = () => document.documentElement.classList.contains("android");
+const swHtml = (id, on) => `<label class="sw"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span></span></label>`;
+const setRow = (id, title, sub, on) => `<label class="set-row"><span class="si-txt"><b>${title}</b>${sub ? `<small>${sub}</small>` : ""}</span>${swHtml(id, on)}</label>`;
+const fmtAgoIso = iso => fmtAgo(Date.parse(iso) / 1000);
+function setHead(title, back = true) {
+  return `<div class="set-head">${back ? `<button class="icon-btn" data-setback title="Zurück zu den Einstellungen">${ic("back")}</button>` : ""}<h2>${esc(title)}</h2><button class="icon-btn" data-close title="Schließen">${ic("close")}</button></div>`;
 }
-function bindLogoSettings() {
-  document.querySelectorAll(".logo-pick [data-logo]").forEach(b => b.onclick = () => {
-    document.querySelectorAll(".logo-pick [data-logo]").forEach(x => x.setAttribute("aria-checked", x === b));
+function setModal(html) {
+  modal(html);
+  const box = $("#modalBox");
+  box.classList.add("set-modal"); box.scrollTop = 0;
+  $$("[data-setback]", box).forEach(b => b.onclick = () => openSettings());
+}
+function setItem(go, icon, color, title, sub) {
+  return `<button class="set-item" data-go="${go}"><span class="si-ico" style="${color}">${icon}</span>
+    <span class="si-txt"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</span><span class="si-chev">${ic("chev")}</span></button>`;
+}
+// Update-Zustand in Worten: Klasse für die Farbe, kurzer Text, Erklärung
+function updInfo(st) {
+  if (!st) return { cls: "", txt: "", sub: "" };
+  const geprueft = "zuletzt geprüft: " + (st.checked ? fmtAgoIso(st.checked) : "noch nie");
+  if (st.play) return { cls: "ok", txt: "Updates über Google Play", sub: `Version ${st.version}` };
+  if (!st.configured) return { cls: "err", txt: "Update-Schlüssel fehlt", sub: "Unten eintragen oder über den Abgleich übernehmen" };
+  return ({
+    error: { cls: "err", txt: "Prüfung fehlgeschlagen", sub: st.error || "" },
+    ready: { cls: "busy", txt: `Version ${st.latest} ist bereit`, sub: "Wird gleich eingespielt" },
+    downloading: { cls: "busy", txt: `Version ${st.latest} wird geladen … ${st.progress} %`, sub: "" },
+    checking: { cls: "busy", txt: "Suche nach Updates …", sub: "" },
+    available: { cls: "busy", txt: `Version ${st.latest} ist verfügbar`, sub: geprueft },
+    current: { cls: "ok", txt: "Auf dem neuesten Stand", short: "Aktuell", sub: geprueft },
+  })[st.state] || { cls: "", txt: st.auto ? "Aktualisiert sich automatisch" : "Automatische Updates aus", sub: geprueft };
+}
+const updIcon = cls => ic(cls === "ok" ? "check" : cls === "err" ? "warn" : "download");
+// „Nach Updates suchen“: Fortschritt anzeigen; ein geladenes Update gleich einspielen
+async function runUpdCheck(btn, show) {
+  btn.disabled = true;
+  try {
+    let st = await api("/api/update/check", { body: {} }); U.st = st; show(st);
+    for (let i = 0; i < 240 && st && ["checking", "downloading"].includes(st.state); i++) {
+      await new Promise(r => setTimeout(r, 1000));
+      st = await updatePoll(); show(st);
+    }
+    if (st && st.state === "ready" && st.auto) { closeModal(); return installUpdate(true); }
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false;
+}
+
+async function openSettings(page) {
+  const run = { konten: setKonten, schreiben: setSchreiben, sync: openSync, updates: setUpdates, windows: setWindows,
+                symbol: setSymbol, spass: setSpass, google: setGoogle, microsoft: setMicrosoft, benachr: setBenachr, feiertage: setFeiertage, hilfe: setHilfe }[page] || setStart;
+  appEl().classList.remove("nav-open");          // Handy: Seitenmenü schließen, die Einstellungen bekommen den Platz
+  try { await run(); } catch (e) { toast(e.message, true); }
+}
+
+// --- Übersicht
+async function setStart() {
+  const [st, ust, sy] = await Promise.all([api("/api/settings"), updatePoll(), api("/api/sync/status").catch(() => null)]);
+  const n = S.accounts.length, u = updInfo(ust), c = st.compose || {};
+  const fun = window.Fun ? Fun.cfg : null;
+  const funTxt = !fun ? "" : !fun.on ? "Aus" : "An · " + (fun.theme === "schlicht" || !Fun.THEMES[fun.theme] ? "ohne Briefpapier" : "Briefpapier " + Fun.THEMES[fun.theme].label);
+  const comp = [c.prio ? "Hohe Priorität" : "", c.dsn !== false ? "Übermittlungsbestätigung" : "", c.mdn !== false ? "Lesebestätigung" : ""].filter(Boolean).join(" · ");
+  setModal(`${setHead("Einstellungen", false)}
+    <div class="set-hero">
+      <img src="${logoSrc(st.logo)}" alt="">
+      <div class="hv"><b>Balu-Mail</b><small>Version ${esc(ust ? ust.version : "")}</small>
+        <span class="upd-chip ${u.cls}" id="hChip" ${u.txt ? "" : "hidden"}>${updIcon(u.cls)}<span>${esc(u.short || u.txt)}</span></span></div>
+      ${ust && !ust.play && ust.configured ? `<button class="btn ghost" id="hCheck" title="Nach Updates suchen">${ic("refresh")}<span>Prüfen</span></button>` : ""}
+    </div>
+    <div class="set-group"><div class="set-gtitle">E-Mail</div><div class="set-card">
+      ${setItem("konten", ic("mail"), "background:#e8f0fe;color:#1a6fe6", "Konten", n ? `${n} ${n === 1 ? "Adresse" : "Adressen"} · Absender: ${S.accounts[0].email}` : "Noch kein Konto – jetzt einrichten")}
+      ${setItem("schreiben", ic("drafts"), "background:#fef1e2;color:#d96c06", "Schreiben", comp || "Keine Vorgaben")}
+      ${setItem("benachr", ic("inbox"), "background:#fce8e6;color:#c5221f", "Neue E-Mails melden (Handy)", "Wie oft je Adresse nachgesehen wird")}
+    </div></div>
+    <div class="set-group"><div class="set-gtitle">Kalender</div><div class="set-card">
+      ${setItem("feiertage", ic("calendar"), "background:#e6f4ea;color:#188038", "Feiertage", (st.laender || {})[st.feiertage_land || ""] || "nur bundesweite Feiertage")}
+    </div></div>
+    <div class="set-group"><div class="set-gtitle">Geräte</div><div class="set-card">
+      ${setItem("sync", ic("devices"), "background:#e6f4ea;color:#188038", "PC & Handy abgleichen", sy && sy.enabled ? `Aktiv über ${sy.email}` : "Aus – Konten nur auf diesem Gerät")}
+      ${setItem("updates", ic("download"), "background:#efe9fb;color:#5e35b1", "Updates", ust ? (ust.play ? "Über Google Play" : (ust.auto ? "Automatisch" : "Nur von Hand") + " · zuletzt geprüft: " + (ust.checked ? fmtAgoIso(ust.checked) : "noch nie")) : "")}
+      ${S.info.windows && !isPhone() ? setItem("windows", ic("apps"), "background:#eceff1;color:#455a64", "Standard-E-Mail-Programm", "E-Mail-Links und .eml-Dateien") : ""}
+    </div></div>
+    <div class="set-group"><div class="set-gtitle">Aussehen</div><div class="set-card">
+      ${setItem("symbol", `<img src="${logoSrc(st.logo)}" alt="">`, "", "Programm-Symbol", LOGO_NAMES[st.logo] || LOGO_NAMES.balu)}
+      ${fun ? setItem("spass", ic("party"), "background:#f0eaff;color:#6a45f0", "Spaß-Modus", funTxt) : ""}
+    </div></div>
+    <div class="set-group"><div class="set-gtitle">Verbindungen</div><div class="set-card">
+      ${setItem("google", ic("calendar"), "background:#e0f2f1;color:#00796b", "Google-Kalender", st.google_client_id ? "Eigener Zugang" : st.google_builtin ? "Eingebaut – im Kalender anmelden" : "Nicht eingerichtet")}
+      ${setItem("microsoft", ic("lock"), "background:#eceff1;color:#455a64", "Microsoft-Konten", st.ms_client_id ? "Eigene App-ID" : st.ms_builtin ? "Eingebaut – Outlook, Hotmail, Live" : "Nur für Outlook, Hotmail und Live nötig")}
+    </div></div>
+    <div class="set-group"><div class="set-card">
+      ${setItem("hilfe", ic("help"), "background:#e8f0fe;color:#1a6fe6", "Hilfe", "Einrichtung je Anbieter, Datenschutz")}
+    </div></div>`);
+  $$("[data-go]", $("#modalBox")).forEach(b => b.onclick = () => openSettings(b.dataset.go));
+  const hc = $("#hCheck");
+  if (hc) hc.onclick = () => runUpdCheck(hc, st2 => {
+    const i = updInfo(st2), chip = $("#hChip"); if (!chip) return;
+    chip.hidden = !i.txt; chip.className = "upd-chip " + i.cls; chip.innerHTML = `${updIcon(i.cls)}<span>${esc(i.short || i.txt)}</span>`;
   });
 }
-function pickedLogo() { const b = document.querySelector('.logo-pick [aria-checked="true"]'); return b ? b.dataset.logo : null; }
+
+// --- Konten
+function setKonten() {
+  const n = S.accounts.length;
+  const rows = S.accounts.map((a, i) => `<div class="acc-row" data-id="${a.id}">
+      ${n > 1 ? `<span class="acc-grip" title="Zum Umsortieren ziehen">⋮⋮</span>` : ""}<span class="acc-dot" style="background:${a.color}"></span>
+      <span class="lbl" title="${esc(a.email)}"><span class="em">${esc(a.email)}</span>${i === 0 && n > 1 ? `<span class="acc-std">Standard-Absender</span>` : ""}
+        <small>${esc([a.imap_host, a.identities && a.identities.length ? "weitere Adressen: " + a.identities.join(", ") : ""].filter(Boolean).join(" · "))}</small></span>
+      <span class="acc-acts">${n > 1 ? `<button class="icon-btn" data-up="${i}" title="Nach oben" ${i ? "" : "disabled"}>${ic("up")}</button><button class="icon-btn" data-down="${i}" title="Nach unten" ${i < n - 1 ? "" : "disabled"}>${ic("down")}</button>` : ""}
+        <button class="icon-btn" data-edit="${a.id}" title="Bearbeiten">${ic("drafts")}</button><button class="icon-btn danger" data-del="${a.id}" title="Entfernen">${ic("delete")}</button></span></div>`).join("");
+  setModal(`${setHead("Konten")}
+    ${S.info.demo ? `<p class="msg-err">Im Demo-Modus werden Beispielkonten angezeigt. Echte Konten richten Sie im normalen Modus ein.</p>` : ""}
+    ${n > 1 ? `<p class="set-hint">Das oberste Konto ist der <b>Standard-Absender</b> für neue E-Mails. Reihenfolge ${isMobile() ? "am Griff ⋮⋮ ziehen" : "mit den Pfeilen oder am Griff ⋮⋮ ändern"}.</p>` : ""}
+    <div class="set-card acc-list">${rows || `<p class="set-empty">Noch keine Konten eingerichtet.</p>`}</div>
+    <div class="set-actions"><button class="btn primary" id="accAdd">${ic("add")}<span>Konto hinzufügen</span></button>
+      ${n ? "" : `<button class="btn ghost" id="accJoin">Von einem anderen Gerät übernehmen</button>`}</div>`);
+  const box = $("#modalBox");
+  $("#accAdd").onclick = () => accountForm();
+  const j = $("#accJoin"); if (j) j.onclick = () => syncJoin();
+  $$("[data-edit]", box).forEach(b => b.onclick = () => accountForm(accOf(b.dataset.edit)));
+  const ids = () => S.accounts.map(a => a.id);
+  const swap = (i, k) => { const o = ids(); [o[i], o[k]] = [o[k], o[i]]; saveAccOrder(o); };
+  $$("[data-up]", box).forEach(b => b.onclick = () => { const i = +b.dataset.up; if (i > 0) swap(i, i - 1); });
+  $$("[data-down]", box).forEach(b => b.onclick = () => { const i = +b.dataset.down; if (i < S.accounts.length - 1) swap(i, i + 1); });
+  accGripDrag($(".acc-list", box));
+  $$("[data-del]", box).forEach(b => b.onclick = async () => {
+    if (!confirm("Konto wirklich aus der Balu-Mail entfernen? (Die E-Mails auf dem Server bleiben erhalten.)")) return;
+    try { await api("/api/accounts/delete", { body: { id: b.dataset.del } }); await loadAccounts(); delete S.folders[b.dataset.del]; setView({ type: "inbox", acc: null, folder: "INBOX" }); openSettings("konten"); }
+    catch (e) { toast(e.message, true); }
+  });
+}
+
+// --- Schreiben
+async function setSchreiben() {
+  const c = (await api("/api/settings")).compose || { prio: false, dsn: true, mdn: true };
+  setModal(`${setHead("Schreiben")}
+    <p class="set-hint">Gilt für jede neue E-Mail und lässt sich dort per Haken abwählen. Wird auf alle Geräte übertragen.</p>
+    <div class="set-card">
+      ${setRow("sPrio", "Hohe Priorität", "Neue E-Mails als wichtig markieren", !!c.prio)}
+      ${setRow("sDsn", "Übermittlungsbestätigung", "Meldung, sobald die E-Mail angekommen ist", c.dsn !== false)}
+      ${setRow("sMdn", "Lesebestätigung", "Empfänger um eine Lesebestätigung bitten", c.mdn !== false)}
+    </div>`);
+  ["sPrio", "sDsn", "sMdn"].forEach(id => $("#" + id).onchange = async () => {
+    const compose = { prio: $("#sPrio").checked, dsn: $("#sDsn").checked, mdn: $("#sMdn").checked };
+    try { await api("/api/settings", { body: { compose } }); CDEF = compose; toast("Gespeichert"); } catch (e) { toast(e.message, true); }
+  });
+}
+
+// --- Benachrichtigungen (Handy)
+async function setBenachr() {
+  const st = await api("/api/settings"), iv = st.notify_intervals || {}, def = st.notify_default || 900;
+  const opts = [[120, "alle 2 Minuten"], [300, "alle 5 Minuten"], [900, "alle 15 Minuten"], [1800, "alle 30 Minuten"], [3600, "jede Stunde"], [86400, "nie (nur beim Öffnen)"]];
+  setModal(`${setHead("Neue E-Mails melden")}
+    <p class="set-hint">Die Handy-App sieht im Hintergrund nach neuen E-Mails und meldet sie mit Absender und Betreff. Häufiges Nachsehen braucht etwas mehr Akku. Gilt auf allen abgeglichenen Geräten.</p>
+    <div class="set-card set-pad set-form">${S.accounts.map(a => `<label>${esc(a.email)}</label><select data-iv="${esc(a.email.toLowerCase())}">${opts.map(o => `<option value="${o[0]}" ${(+(iv[a.email.toLowerCase()] || def)) === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`).join("") || "Noch keine Konten eingerichtet."}</div>
+    <p class="set-hint">Damit die Meldungen ankommen: In Android unter Einstellungen → Apps → Balu-Mail Benachrichtigungen erlauben und bei „Akku“ <b>„Nicht eingeschränkt“</b> wählen.</p>`);
+  $$("[data-iv]", $("#modalBox")).forEach(sel => sel.onchange = async () => {
+    const out = {}; $$("[data-iv]", $("#modalBox")).forEach(x => { out[x.dataset.iv] = +x.value; });
+    try { await api("/api/settings", { body: { notify_intervals: out } }); toast("Gespeichert"); } catch (e) { toast(e.message, true); }
+  });
+}
+
+// --- Hilfe
+function setHilfe() {
+  const v = (U.st && U.st.version) || "";
+  setModal(`${setHead("Hilfe")}<div class="set-card set-pad">
+    <details class="help-item" open><summary>Erste Schritte</summary><ol>
+      <li><b>Konto hinzufügen:</b> Einstellungen → Konten → „Konto hinzufügen“. Name, E-Mail-Adresse und Passwort eingeben – die Servereinstellungen ergänzt Balu-Mail bei bekannten Anbietern selbst.</li>
+      <li><b>Posteingang:</b> „Posteingang“ links zeigt die Mails aller Konten zusammen; darunter jedes Konto einzeln.</li>
+      <li><b>Weitere Geräte:</b> unter „PC & Handy abgleichen“ einrichten – dann sind Ihre Konten am PC, auf dem Handy und auf der Webseite gleich.</li></ol></details>
+    <details class="help-item"><summary>GMX und WEB.DE: Abruf erlauben</summary><p>Melden Sie sich einmal auf gmx.net bzw. web.de an → <b>Einstellungen</b> → <b>POP3/IMAP Abruf</b> → „Zugriff über POP3 und IMAP erlauben“ einschalten. Ohne das lehnt der Anbieter Balu-Mail ab.</p></details>
+    <details class="help-item"><summary>Gmail: App-Passwort verwenden</summary><ol>
+      <li>Im Google-Konto muss die <b>Bestätigung in zwei Schritten</b> eingeschaltet sein (myaccount.google.com → Sicherheit).</li>
+      <li><a href="https://myaccount.google.com/apppasswords" target="_blank" style="color:var(--blue-text)">App-Passwörter öffnen</a>, Namen „Balu-Mail“ eingeben → Erstellen.</li>
+      <li>Das angezeigte 16-stellige Passwort (ohne Leerzeichen) in Balu-Mail als Passwort eintragen.</li></ol></details>
+    <details class="help-item"><summary>Outlook, Hotmail, Live, Microsoft 365</summary><p>Beim Konto „Anmeldung: Microsoft-Anmeldung“ wählen. Sie melden sich dann direkt bei Microsoft an – ohne App-Passwort.</p></details>
+    <details class="help-item"><summary>iCloud, Yahoo, AOL</summary><p>Diese Anbieter verlangen ein <b>App-spezifisches Passwort</b>: iCloud unter appleid.apple.com → Anmeldung und Sicherheit; Yahoo/AOL in den Kontoeinstellungen → Sicherheit. Dieses Passwort statt Ihres normalen in Balu-Mail eintragen.</p></details>
+    <details class="help-item"><summary>Andere Anbieter</summary><p>Beim Hinzufügen eines Kontos auf „Servereinstellungen“ klicken und die Angaben Ihres Anbieters eintragen (Posteingang/IMAP meist Port 993, Postausgang/SMTP meist 465 oder 587). Die Werte stehen in der Hilfe Ihres Anbieters unter „IMAP“.</p></details>
+    <details class="help-item"><summary>Datenschutz</summary><p>Balu-Mail verbindet sich direkt mit Ihrem E-Mail-Anbieter. Passwörter werden verschlüsselt auf Ihrem Gerät gespeichert. Für den Abgleich mehrerer Geräte nutzt Balu-Mail nur Ihr eigenes Postfach (verschlüsselt) – es gibt keinen Balu-Mail-Server, der Ihre Daten sieht. Externe Bilder in E-Mails werden erst nach Klick auf „Bilder anzeigen“ geladen, damit Absender nicht sehen, wann Sie eine E-Mail öffnen.</p></details>
+    <details class="help-item"><summary>Windows meldet „Der Computer wurde durch Windows geschützt“</summary><p>Balu-Mail ist ein kleines, privates Projekt ohne gekauftes Herausgeber-Zertifikat. Klicken Sie auf <b>Weitere Informationen</b> → <b>Trotzdem ausführen</b>. Updates spielt Balu-Mail danach selbst ein.</p></details>
+    <p class="hint" style="margin-top:14px">Balu-Mail ${esc(v)} · <a href="https://github.com/jschlo2201/balu-mail-app" target="_blank" style="color:var(--blue-text)">Projektseite mit Downloads</a></p></div>`);
+}
+
+// --- Feiertage
+async function setFeiertage() {
+  const st = await api("/api/settings"), l = st.laender || {};
+  setModal(`${setHead("Feiertage")}
+    <p class="set-hint">Der Kalender zeigt die gesetzlichen Feiertage. Mit Ihrem Bundesland stimmen auch die regionalen (z. B. Fronleichnam, Reformationstag). Gilt auf allen abgeglichenen Geräten.</p>
+    <div class="set-card set-pad set-form"><label for="sLand">Bundesland</label><select id="sLand">${Object.entries(l).map(([k, v]) => `<option value="${k}" ${k === (st.feiertage_land || "") ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>`);
+  $("#sLand").onchange = async () => {
+    try { await api("/api/settings", { body: { feiertage_land: $("#sLand").value } }); toast("Gespeichert"); if (window.Kal && Kal.active) Kal.open(); } catch (e) { toast(e.message, true); }
+  };
+}
+
+// --- Updates
+function updStatusHtml(st) {
+  const i = updInfo(st);
+  return `<span class="ss-ico">${updIcon(i.cls)}</span><span class="si-txt"><b>${esc(i.txt || "Version " + st.version)}</b>
+    <small>Installiert: Version ${esc(st.version)}${i.sub ? " · " + esc(i.sub) : ""}</small>
+    ${st.state === "downloading" ? `<span class="ss-bar"><span style="width:${st.progress || 0}%"></span></span>` : ""}</span>`;
+}
+async function setUpdates() {
+  const st = await updatePoll();
+  if (!st) throw new Error("Der Update-Stand ist gerade nicht abrufbar.");
+  if (st.play) {
+    setModal(`${setHead("Updates")}<div class="set-status ok">${updStatusHtml(st)}</div>
+      <p class="set-hint">Updates kommen über den Google Play Store. Der spielt sie von selbst ein, oft aber erst nach Stunden (meist im WLAN beim Laden).</p>
+      <div class="set-actions"><a class="btn primary" href="market://details?id=de.balumail.app">Im Play Store nachsehen</a></div>`);
+    return;
+  }
+  setModal(`${setHead("Updates")}
+    <div class="set-status ${updInfo(st).cls}" id="uStatus">${updStatusHtml(st)}</div>
+    <div class="set-actions"><button class="btn primary" id="uCheck" ${st.configured ? "" : "disabled"}>${ic("refresh")}<span>Nach Updates suchen</span></button>
+      ${st.state === "ready" ? `<button class="btn ghost" id="uInstall">Jetzt aktualisieren</button>` : ""}</div>
+    <div class="set-card">${setRow("uAuto", "Automatisch aktualisieren", "Beim Öffnen und im Hintergrund nach neuen Versionen sehen und sie ohne Nachfrage einspielen", st.auto)}</div>
+    ${st.msi_needed ? `<div class="set-card set-pad"><b>Neues Programmfenster</b><p class="set-hint" style="margin:6px 0 10px">Eigenes Symbol in der Taskleiste, läuft nach „X“ im Hintergrund weiter. Braucht einmalig die Installation – Windows fragt einmal nach „Ja“.</p><button class="btn primary" id="uMsi">Jetzt installieren</button></div>` : ""}
+    ${st.broken ? `<details class="set-more"><summary style="color:#c5221f">Startfehler: Version ${esc(st.broken.version)} startete nicht</summary><pre class="set-pre">${esc(st.broken.error)}</pre></details>` : ""}
+    ${(st.log || []).length ? `<details class="set-more"><summary>Verlauf der Updates</summary><pre class="set-pre">${(st.log || []).slice().reverse().map(l => esc(`${l[0]}  (lief: ${l[1]})  ${l[2]}`)).join("\n")}</pre></details>` : ""}
+    ${st.token_url ? `<details class="set-more" ${st.configured ? "" : "open"}><summary>Update-Schlüssel ${st.configured ? "(hinterlegt)" : "(fehlt)"}</summary>
+      <div class="set-card set-pad set-form">
+        <input id="uTok" type="text" class="secret" autocomplete="off" name="balu-update-key" spellcheck="false" data-lpignore="true" data-1p-ignore oninput="this.dataset.typed=1" placeholder="${st.configured ? "(gespeichert – nur zum Ändern ausfüllen)" : "github_pat_…"}">
+        <div class="hint">Kommt normalerweise automatisch über den Abgleich. Sonst ein GitHub-Schlüssel, der nur lesen darf: <a href="${esc(st.token_url)}" target="_blank">Schlüssel erstellen</a> – dort bei „Repository access“ <b>balu-mail</b> auswählen.</div>
+        <div id="uMsg"></div><button class="btn ghost" id="uTokSave">Schlüssel speichern</button></div></details>` : ""}`);
+  const show = s => { const b = $("#uStatus"); if (b) { b.className = "set-status " + updInfo(s).cls; b.innerHTML = updStatusHtml(s); } };
+  $("#uCheck").onclick = () => runUpdCheck($("#uCheck"), show);
+  const ins = $("#uInstall"); if (ins) ins.onclick = () => { closeModal(); installUpdate(false); };
+  $("#uAuto").onchange = async () => {
+    try { U.st = await api("/api/update/settings", { body: { auto: $("#uAuto").checked } }); renderUpdateBar(); toast($("#uAuto").checked ? "Automatische Updates an" : "Automatische Updates aus"); }
+    catch (e) { toast(e.message, true); }
+  };
+  if ($("#uTokSave")) $("#uTokSave").onclick = async () => {
+    const tok = $("#uTok").value.trim(), m = $("#uMsg");
+    if (!/^(github_pat_|ghp_)/.test(tok)) { m.innerHTML = `<div class="msg-err">Das ist kein GitHub-Schlüssel – der beginnt mit „github_pat_“.</div>`; return; }
+    try { U.st = await api("/api/update/settings", { body: { token: tok, auto: $("#uAuto").checked } }); toast("Update-Schlüssel gespeichert – suche nach Updates …"); setUpdates(); }
+    catch (e) { m.innerHTML = `<div class="msg-err">${esc(e.message)}</div>`; }
+  };
+  const msi = $("#uMsi"); if (msi) msi.onclick = async () => {
+    msi.disabled = true; msi.textContent = "Wird geladen …";
+    try { await api("/api/update/msi", { body: {} }); document.body.innerHTML = '<div style="display:flex;height:100vh;align-items:center;justify-content:center;font:16px Roboto,Segoe UI,sans-serif;color:#444;text-align:center;padding:20px">Balu-Mail wird installiert …<br>Bitte bei der Windows-Abfrage auf „Ja“ klicken.<br>Danach startet Balu-Mail von selbst neu.</div>'; }
+    catch (e) { msi.disabled = false; msi.textContent = "Jetzt installieren"; toast(e.message, true); }
+  };
+}
+
+// --- Standard-E-Mail-Programm (Windows)
+function setWindows() {
+  setModal(`${setHead("Standard-E-Mail-Programm")}
+    <p class="set-hint">Damit „E-Mail senden“-Links und .eml-Dateien in Balu-Mail geöffnet werden, in den Windows-Einstellungen bei <b>MAILTO</b> und <b>.eml</b> „Balu-Mail“ auswählen.</p>
+    <div class="set-actions"><button class="btn primary" id="sDefault">Windows-Standard-Apps öffnen</button></div>`);
+  $("#sDefault").onclick = () => api("/api/default-apps", { body: {} }).catch(err => toast(err.message, true));
+}
+
+// --- Programm-Symbol
+async function setSymbol() {
+  const st = await api("/api/settings"), cur = st.logo || "balu";
+  setModal(`${setHead("Programm-Symbol")}
+    <p class="set-hint">Gilt für Fenster, Taskleiste, Verknüpfungen und die Handy-App – auf allen abgeglichenen Geräten.</p>
+    <div class="logo-pick" role="radiogroup" aria-label="Programm-Symbol">${(st.logos || Object.keys(LOGO_NAMES)).map(id =>
+      `<button type="button" role="radio" aria-checked="${id === cur}" data-logo="${id}"><img src="${logoSrc(id)}" alt=""><span>${LOGO_NAMES[id] || id}</span></button>`).join("")}</div>`);
+  $$(".logo-pick [data-logo]").forEach(b => b.onclick = async () => {
+    if (b.getAttribute("aria-checked") === "true") return;
+    $$(".logo-pick [data-logo]").forEach(x => x.setAttribute("aria-checked", x === b));
+    try { await api("/api/settings", { body: { logo: b.dataset.logo } }); applyLogo(b.dataset.logo); toast("Symbol geändert"); }
+    catch (e) { toast(e.message, true); }
+  });
+}
+
+// --- Spaß-Modus
+function setSpass() {
+  const f = Fun.cfg, opt = (v, l, cur) => `<option value="${v}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
+  const th = Object.keys(Fun.THEMES).map(k => opt(k, k === "schlicht" ? "Ohne Briefpapier" : Fun.THEMES[k].label, f.theme)).join("");
+  const inc = opt("auto", "Automatisch (je Absender)", f.incoming) + Fun.AUTO.map(k => opt(k, "Immer " + Fun.THEMES[k].label, f.incoming)).join("") + opt("keins", "Keins", f.incoming);
+  setModal(`${setHead("Spaß-Modus")}
+    <p class="set-hint">Briefpapier, Sticker und kleine Animationen – ganz im Stil von IncrediMail.</p>
+    <div class="set-card">
+      ${setRow("sFunOn", "Spaß-Modus", "Briefpapier und Sticker in E-Mails", f.on)}
+      ${setRow("sFunAnim", "Bewegte Animationen", "", f.anim)}
+      ${setRow("sFunSound", "Töne", "Bei neuer Post und beim Senden", f.sound)}
+    </div>
+    <div class="set-card set-pad set-form">
+      <label for="sFunTheme">Briefpapier für neue E-Mails</label><select id="sFunTheme">${th}</select>
+      <label for="sFunIn">Briefpapier beim Lesen</label><select id="sFunIn">${inc}</select>
+    </div>`);
+  ["sFunOn", "sFunAnim", "sFunSound", "sFunTheme", "sFunIn"].forEach(id => $("#" + id).onchange = async () => {
+    const fun = Fun.readSettings();
+    try { await api("/api/settings", { body: { fun } }); } catch (e) { return toast(e.message, true); }
+    Fun.set(fun); S.curMsg && !C ? renderMsg(S.curMsg) : (!C && renderEmpty());
+    toast("Gespeichert");
+  });
+}
+
+// --- Google-Kalender
+async function setGoogle() {
+  const st = await api("/api/settings");
+  setModal(`${setHead("Google-Kalender")}
+    <p class="set-hint">${st.google_builtin ? "Der Zugang ist in Balu-Mail eingebaut – hier ist nichts einzurichten. Zum Verbinden: Kalender → Kalender hinzufügen → „Mit Google anmelden“. Sie sehen dabei nur Ihre eigenen Kalender." : "Nur nötig, wenn Termine mit dem Google-Kalender abgeglichen werden sollen. Danach: Kalender → Kalender hinzufügen → Gmail-Konto → „Mit Google anmelden“."}</p>
+    ${st.google_builtin ? `<details class="set-more" ${st.google_client_id ? "open" : ""}><summary>Eigene Zugangsdaten verwenden (nur für Fachleute)</summary>` : ""}
+    <div class="set-card set-pad set-form">
+      <label for="sGId">Google-Client-ID</label><input id="sGId" value="${esc(st.google_client_id || "")}" placeholder="…apps.googleusercontent.com" autocomplete="off" name="balu-google-id" spellcheck="false">
+      <label for="sGSec">Clientschlüssel</label><input id="sGSec" type="text" class="secret" placeholder="${st.google_secret_set ? "(gespeichert – nur zum Ändern ausfüllen)" : "GOCSPX-…"}" autocomplete="off" name="balu-google-secret" spellcheck="false" oninput="this.dataset.typed=1">
+    </div>
+    <div class="set-actions"><button class="btn primary" id="sSave">Speichern</button></div>${st.google_builtin ? "</details>" : ""}`);
+  $("#sSave").onclick = async () => {
+    const gid = $("#sGId").value.trim(), gsec = $("#sGSec").dataset.typed ? $("#sGSec").value.trim() : "";
+    if (gid === (st.google_client_id || "") && !gsec) return openSettings();
+    const body = { google_client_id: gid }; if (gsec) body.google_client_secret = gsec;
+    try { await api("/api/settings", { body }); toast("Gespeichert"); openSettings(); } catch (e) { toast(e.message, true); }
+  };
+}
+
+// --- Microsoft-Konten
+async function setMicrosoft() {
+  const st = await api("/api/settings");
+  setModal(`${setHead("Microsoft-Konten")}
+    <p class="set-hint">${st.ms_builtin ? "Die Microsoft-Anmeldung ist in Balu-Mail eingebaut – hier ist nichts einzurichten. Beim Konto einfach „Microsoft-Anmeldung“ wählen." : "Outlook-, Hotmail- und Live-Adressen brauchen eine eigene, kostenlose App-ID. Sie gilt für alle Microsoft-Adressen und wird auf alle Geräte übertragen."}</p>
+    ${st.ms_builtin ? `<details class="set-more" ${st.ms_client_id ? "open" : ""}><summary>Eigene App-ID verwenden (nur für Fachleute)</summary>` : ""}
+    <div class="set-card set-pad set-form">
+      <label for="sCid">Microsoft-App-ID</label><input id="sCid" value="${esc(st.ms_client_id || "")}" autocomplete="off" name="balu-ms-app-id" spellcheck="false" placeholder="1a2b3c4d-1234-…">
+      <div class="hint"><a href="#" id="sHelp">Wie bekomme ich die?</a></div>
+    </div>
+    <div class="set-actions"><button class="btn primary" id="sSave">Speichern</button></div>${st.ms_builtin ? "</details>" : ""}`);
+  $("#sHelp").onclick = ev => { ev.preventDefault(); msHelp(() => openSettings("microsoft")); };
+  $("#sSave").onclick = async () => {
+    const cid = $("#sCid").value.trim();
+    if (cid === (st.ms_client_id || "")) return openSettings();
+    if (cid && !/^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i.test(cid))
+      return toast("Die Microsoft-App-ID sieht aus wie 1a2b3c4d-1234-… (keine E-Mail-Adresse).", true);
+    try { await api("/api/settings", { body: { ms_client_id: cid } }); toast("Gespeichert"); openSettings(); } catch (e) { toast(e.message, true); }
+  };
+}
 
 // ---------------------------------------------------------------- Nur ein Fenster
 // Jedes Fenster meldet sich alle 3 Sekunden. Das zuletzt geöffnete bleibt offen,
@@ -1673,10 +1839,39 @@ function closeThisWindow() {
 const U = { st: null, later: "" };
 async function updatePoll() {
   try { U.st = await api("/api/update"); } catch { return; }
+  // Balu-Mail hat sich im Hintergrund selbst aktualisiert (Handy: während die App nicht offen war) –
+  // dann die Oberfläche der neuen Version laden, nur nicht mitten im Schreiben oder in einem Dialog
+  const v0 = S.info && S.info.version;
+  if (v0 && U.st.version && U.st.version !== v0 && !U.applying && !C && $("#modal").hidden) {
+    U.applying = true; reloadPage(); return U.st;
+  }
   renderUpdateBar();
   return U.st;
 }
+// Beim Start und beim Zurückkehren nach Updates sehen; ist eines geladen, spielt renderUpdateBar() es
+// von selbst ein (nur nicht mitten im Schreiben oder in einem offenen Dialog)
+async function autoUpdCheck() {
+  if (U.checking) return;
+  U.checking = true;
+  try {
+    let st = await api("/api/update/check", { body: { auto: true } });
+    for (let i = 0; i < 60 && st && (st.state === "checking" || st.state === "downloading"); i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      st = await api("/api/update");
+    }
+    if (st) { U.st = st; renderUpdateBar(); }
+  } catch {} finally { U.checking = false; }
+}
+// Seitenmenü: Punkt an „Einstellungen“ und Versionszeile mit dem Update-Stand
+function renderSideUpd() {
+  const st = U.st; if (!st) return;
+  const sb = $("#btnSettings"); if (sb) sb.classList.toggle("has-upd", ["ready", "error"].includes(st.state));
+  const sv = $("#sideVer"); if (!sv) return;
+  const i = updInfo(st); sv.hidden = false; sv.className = "side-ver " + i.cls;
+  sv.textContent = `Version ${st.version}${i.txt ? " · " + i.txt : ""}`;
+}
 function renderUpdateBar() {
+  renderSideUpd();
   const st = U.st, bar = $("#updBar");
   const ready = st && st.state === "ready";
   // Automatisch einspielen – nur nicht mitten im Schreiben oder in einem offenen Dialog
@@ -1689,6 +1884,11 @@ function renderUpdateBar() {
   $("#updNow").onclick = () => installUpdate(false);
   $("#updLater").onclick = () => { U.later = st.latest; renderUpdateBar(); };
 }
+function reloadPage() {
+  if (document.documentElement.classList.contains("android"))
+    location.href = "/?neu=" + Date.now() + "#t=" + encodeURIComponent(window.BM_TOKEN) + "&a=1";
+  else location.reload();
+}
 async function installUpdate(auto) {
   if (U.applying) return;
   if (C && C.dirty) await saveDraft(true);
@@ -1699,11 +1899,7 @@ async function installUpdate(auto) {
   toast(`Balu-Mail wird auf Version ${U.st ? U.st.latest : ""} aktualisiert …`);
   // Die neue Version startet im selben Programm neu – danach Seite neu laden
   const t0 = Date.now();
-  const reload = () => {
-    if (document.documentElement.classList.contains("android"))
-      location.href = "/?neu=" + Date.now() + "#t=" + encodeURIComponent(window.BM_TOKEN) + "&a=1";
-    else location.reload();
-  };
+  const reload = reloadPage;
   const tick = async () => {
     try {
       const r = await fetch("/api/info", { headers: { "X-Token": window.BM_TOKEN }, cache: "no-store" });
@@ -1715,58 +1911,8 @@ async function installUpdate(auto) {
   };
   setTimeout(tick, 1200);
 }
-function updateSettingsHtml(st) {
-  if (!st) return "";
-  if (st.play) return `<div class="settings-sec" id="updSec"><h3>Updates</h3><div class="form">
-      <label>Installierte Version</label><div>${esc(st.version)}</div></div>
-      <div class="hint">Updates kommen über den Google Play Store. Der spielt sie von selbst ein, oft aber erst nach Stunden (meist im WLAN beim Laden).</div>
-      <div class="row-btns" style="justify-content:flex-start;margin-top:8px"><a class="btn primary" href="market://details?id=de.balumail.app" style="text-decoration:none;display:inline-flex;align-items:center">Jetzt im Play Store nach Updates suchen</a></div></div>`;
-  const when = st.checked ? fmtDate(st.checked, true) : "noch nie";
-  const msg = st.state === "error" ? `<div class="msg-err">${esc(st.error)}</div>`
-    : st.state === "ready" ? `<div class="msg-ok">Version ${esc(st.latest)} ist geladen und wird gleich eingespielt.</div>`
-    : st.state === "downloading" ? `<div class="msg-ok">Version ${esc(st.latest)} wird geladen … ${st.progress} %</div>`
-    : st.state === "checking" ? `<div class="msg-ok">Suche nach Updates …</div>`
-    : st.state === "current" ? `<div class="msg-ok">Balu-Mail ist auf dem neuesten Stand.</div>`
-    : st.state === "available" ? `<div class="msg-ok">Version ${esc(st.latest)} ist verfügbar.</div>` : "";
-  return `<div class="settings-sec" id="updSec"><h3>Updates</h3>
-    <div class="form">
-      <label>Installierte Version</label><div>${esc(st.version)} <span style="color:#777">· zuletzt geprüft: ${esc(when)}</span></div>
-      <label>Automatisch</label><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="uAuto" ${st.auto ? "checked" : ""} style="width:auto;height:auto"> Updates automatisch laden und einspielen (ohne Nachfrage)</label>
-    </div>
-    <div id="uMsg">${msg}</div>
-    ${st.msi_needed ? `<div class="msg-ok" style="margin-top:8px">Neues Programmfenster (eigenes Symbol in der Taskleiste, läuft nach „X“ im Hintergrund weiter) braucht einmalig die Installation.
-      <button class="btn primary" id="uMsi" style="margin-top:6px">Jetzt installieren</button><div class="hint">Windows fragt einmal nach „Ja“. Balu-Mail schließt sich kurz und startet danach von selbst neu.</div></div>` : ""}
-    ${st.broken ? `<details style="margin-top:8px"><summary style="cursor:pointer;color:#c5221f">Startfehler: Version ${esc(st.broken.version)} startete nicht (${esc(fmtDate(new Date(st.broken.time * 1000).toISOString(), true))})</summary><pre style="white-space:pre-wrap;font-size:11px;background:#f6f6f6;padding:8px;border-radius:6px;max-height:220px;overflow:auto">${esc(st.broken.error)}</pre></details>` : ""}
-    <div class="row-btns" style="justify-content:flex-start;margin-top:10px"><button class="btn ghost" id="uCheck" ${st.configured ? "" : "disabled"}>Jetzt prüfen</button>
-      ${st.state === "ready" ? `<button class="btn primary" id="uInstall">Jetzt aktualisieren</button>` : ""}</div></div>`;
-}
-function bindUpdateSettings() {
-  const chk = $("#uCheck"); if (!chk) return;
-  chk.onclick = async () => {
-    try {
-      await api("/api/update/check", { body: {} });
-      for (let i = 0; i < 240; i++) {
-        const st = await updatePoll();
-        if (!st || !["checking", "downloading"].includes(st.state)) break;
-        const m = $("#uMsg"); if (!m) return;
-        m.innerHTML = `<div class="msg-ok">${st.state === "checking" ? "Suche nach Updates …" : `Version ${esc(st.latest)} wird geladen … ${st.progress} %`}</div>`;
-        await new Promise(r => setTimeout(r, 1000));
-      }
-      // Gefunden und geladen: gleich einspielen, ohne weiteren Klick
-      if (U.st && U.st.state === "ready" && U.st.auto) { closeModal(); return installUpdate(true); }
-      if ($("#updSec")) { $("#updSec").outerHTML = updateSettingsHtml(U.st); bindUpdateSettings(); }
-    } catch (e) { toast(e.message, true); }
-  };
-  const ins = $("#uInstall"); if (ins) ins.onclick = () => { closeModal(); installUpdate(false); };
-  const msi = $("#uMsi"); if (msi) msi.onclick = async () => {
-    msi.disabled = true; msi.textContent = "Wird geladen …";
-    try { await api("/api/update/msi", { body: {} }); document.body.innerHTML = '<div style="display:flex;height:100vh;align-items:center;justify-content:center;font:16px Roboto,Segoe UI,sans-serif;color:#444;text-align:center;padding:20px">Balu-Mail wird installiert …<br>Bitte bei der Windows-Abfrage auf „Ja“ klicken.<br>Danach startet Balu-Mail von selbst neu.</div>'; }
-    catch (e) { msi.disabled = false; msi.textContent = "Jetzt installieren"; toast(e.message, true); }
-  };
-}
-
 // ---------------------------------------------------------------- Dialog & Menü
-function modal(html) { $("#modalBox").classList.remove("wide"); $("#modalBox").innerHTML = html; $("#modal").hidden = false; hydrateIcons($("#modalBox")); $$("[data-close]", $("#modalBox")).forEach(b => b.onclick = closeModal); }
+function modal(html) { $("#modalBox").classList.remove("set-modal"); $("#modalBox").innerHTML = html; $("#modal").hidden = false; hydrateIcons($("#modalBox")); $$("[data-close]", $("#modalBox")).forEach(b => b.onclick = closeModal); }
 function closeModal() { $("#modal").hidden = true; }
 let openMenuEl = null;
 function showMenu(anchor, items) {
@@ -1877,9 +2023,8 @@ function hideMenus() { if (openMenuEl) { openMenuEl.remove(); openMenuEl = null;
 // ---------------------------------------------------------------- Ereignisse
 function bindUI() {
   $("#btnCompose").onclick = () => compose("new");
-  $("#btnSettings").onclick = () => openAccounts();
-  $("#btnOpenEml").onclick = () => pickEml();
-  $("#btnFun").onclick = () => window.Fun && Fun.toggle();
+  $("#btnSettings").onclick = () => openSettings();
+  $("#sideVer").onclick = () => openSettings("updates");
   if (S.info.server) {
     $("#btnQuit").hidden = true; $("#btnLogout").hidden = false;
     $("#btnApk").hidden = false;
@@ -1911,7 +2056,8 @@ function bindUI() {
     const tog = e.target.closest("[data-tog]");
     if (tog) {
       const k = tog.dataset.tog;
-      S.collapsed[k] = k.startsWith("f_") ? (S.collapsed[k] === false ? true : false) : !S.collapsed[k];
+      S.collapsed[k] = k.startsWith("f_") ? (S.collapsed[k] === false ? true : false)
+        : k.startsWith("acc_") ? accOpen(k.slice(4)) : !S.collapsed[k];
       localStorageSet("bm_collapsed", JSON.stringify(S.collapsed)); renderNav(); return;
     }
     const it = e.target.closest("[data-nav]");
@@ -2024,7 +2170,9 @@ function bindUI() {
   $("#search").addEventListener("input", e => { clearTimeout(st); st = setTimeout(() => { S.q = e.target.value.trim(); S.sel.clear(); S.cur = null; loadList(); renderEmpty(); }, 400); });
   $("#btnSearchOpts").onclick = e => { e.stopPropagation(); $("#searchOpts").hidden = !$("#searchOpts").hidden; };
   $("#searchOpts").onclick = e => e.stopPropagation();
-  $$('#searchOpts input').forEach(r => r.onchange = () => { S.scope = r.value; if (S.q) loadList(); });
+  $$('#searchOpts input[name=sscope]').forEach(r => r.onchange = () => { S.scope = r.value; if (S.q) loadList(); });
+  $("#sAll").checked = S.allFolders;
+  $("#sAll").onchange = () => { S.allFolders = $("#sAll").checked; localStorageSet("bm_sall", S.allFolders ? "1" : ""); if (S.q) loadList(); };
   document.addEventListener("click", e => { if (!e.target.closest(".menu") && !e.target.closest("#btnSelMenu") && !e.target.closest("#rdMore")) hideMenus(); });
 
   $("#filePick").onchange = async e => {

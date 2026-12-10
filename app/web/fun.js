@@ -121,8 +121,6 @@ window.Fun = (function () {
         .map(([top, w, d]) => `<span class="fun-cloud" style="top:${top}px;width:${w}px;height:${Math.round(w * .3)}px;animation-delay:${d}s"></span>`).join("");
       document.body.prepend(sky);
     }
-    const b = document.getElementById("btnFun");
-    if (b) b.setAttribute("aria-pressed", cfg.on ? "true" : "false");
     const logo = document.querySelector(".brand img");
     if (logo) logo.src = window.logoSrc ? window.logoSrc() : "/icons/logo.svg";   // gewähltes Programm-Symbol, auch im Spaß-Modus
   }
@@ -316,5 +314,5 @@ body.bm-fun .bm-deco{position:fixed;inset:0}
     return { on: $("#sFunOn").checked, anim: $("#sFunAnim").checked, sound: $("#sFunSound").checked, theme: $("#sFunTheme").value, incoming: $("#sFunIn").value };
   }
 
-  return { cfg, THEMES, load, set, toggle, frame, themeBar, afterRender, emptyArt, onCompose, wrapHtml, sent, checkNew, settingsHtml, readSettings, get on() { return cfg.on; } };
+  return { cfg, THEMES, AUTO, load, set, toggle, frame, themeBar, afterRender, emptyArt, onCompose, wrapHtml, sent, checkNew, settingsHtml, readSettings, get on() { return cfg.on; } };
 })();

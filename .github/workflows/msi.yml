@@ -17,6 +17,20 @@ jobs:
       WIX_VERSION: "5.0.2"
     steps:
       - uses: actions/checkout@v4
+      - name: Eingebaute App-Kennungen (Google/Microsoft) einsetzen
+        shell: bash
+        env:
+          G_ID: ${{ vars.BALU_GOOGLE_ID }}
+          G_SEC: ${{ secrets.BALU_GOOGLE_SECRET }}
+          MS_ID: ${{ vars.BALU_MS_ID }}
+        run: |
+          $(command -v python3 || command -v python) - <<'PY'
+          import os
+          p = "app/balumail.py"; s = open(p, encoding="utf-8").read()
+          for k, v in (("__G_ID__", "G_ID"), ("__G_SEC__", "G_SEC"), ("__MS_ID__", "MS_ID")):
+              s = s.replace('"' + k + '"', repr(os.environ.get(v, "")))
+          open(p, "w", encoding="utf-8").write(s)
+          PY
 
       - name: Programmdateien + eingebettetes Python zusammenstellen
         shell: pwsh
@@ -154,6 +168,20 @@ jobs:
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+      - name: Eingebaute App-Kennungen (Google/Microsoft) einsetzen
+        shell: bash
+        env:
+          G_ID: ${{ vars.BALU_GOOGLE_ID }}
+          G_SEC: ${{ secrets.BALU_GOOGLE_SECRET }}
+          MS_ID: ${{ vars.BALU_MS_ID }}
+        run: |
+          $(command -v python3 || command -v python) - <<'PY'
+          import os
+          p = "app/balumail.py"; s = open(p, encoding="utf-8").read()
+          for k, v in (("__G_ID__", "G_ID"), ("__G_SEC__", "G_SEC"), ("__MS_ID__", "MS_ID")):
+              s = s.replace('"' + k + '"', repr(os.environ.get(v, "")))
+          open(p, "w", encoding="utf-8").write(s)
+          PY
 
       - uses: actions/setup-java@v4
         with:
@@ -241,6 +269,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Eingebaute App-Kennungen (Google/Microsoft) einsetzen
+        shell: bash
+        env:
+          G_ID: ${{ vars.BALU_GOOGLE_ID }}
+          G_SEC: ${{ secrets.BALU_GOOGLE_SECRET }}
+          MS_ID: ${{ vars.BALU_MS_ID }}
+        run: |
+          $(command -v python3 || command -v python) - <<'PY'
+          import os
+          p = "app/balumail.py"; s = open(p, encoding="utf-8").read()
+          for k, v in (("__G_ID__", "G_ID"), ("__G_SEC__", "G_SEC"), ("__MS_ID__", "MS_ID")):
+              s = s.replace('"' + k + '"', repr(os.environ.get(v, "")))
+          open(p, "w", encoding="utf-8").write(s)
+          PY
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -259,6 +301,20 @@ jobs:
       COMMIT_MSG: ${{ github.event.head_commit.message }}
     steps:
       - uses: actions/checkout@v4
+      - name: Eingebaute App-Kennungen (Google/Microsoft) einsetzen
+        shell: bash
+        env:
+          G_ID: ${{ vars.BALU_GOOGLE_ID }}
+          G_SEC: ${{ secrets.BALU_GOOGLE_SECRET }}
+          MS_ID: ${{ vars.BALU_MS_ID }}
+        run: |
+          $(command -v python3 || command -v python) - <<'PY'
+          import os
+          p = "app/balumail.py"; s = open(p, encoding="utf-8").read()
+          for k, v in (("__G_ID__", "G_ID"), ("__G_SEC__", "G_SEC"), ("__MS_ID__", "MS_ID")):
+              s = s.replace('"' + k + '"', repr(os.environ.get(v, "")))
+          open(p, "w", encoding="utf-8").write(s)
+          PY
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
