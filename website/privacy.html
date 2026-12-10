@@ -9,30 +9,68 @@
   body{margin:0;font:16px/1.6 Roboto,"Segoe UI",system-ui,Arial,sans-serif;color:#1f1f1f;background:#f4f6fa}
   main{max-width:820px;margin:30px auto;padding:28px 30px;background:#fff;border-radius:16px;box-shadow:0 6px 24px rgba(20,40,80,.07)}
   h1{color:#1a6fe6;font-size:28px;margin-top:0} h2{font-size:19px;margin-top:28px}
-  a{color:#1a6fe6} .top{font-size:14px} .stand{color:#666;font-size:14px}
+  table{border-collapse:collapse;width:100%;margin:10px 0} td,th{border:1px solid #dde3ea;padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:#f1f5fb} a{color:#1a6fe6} .top{font-size:14px} .stand{color:#666;font-size:14px}
 </style>
 </head>
 <body><main>
 <p class="top"><a href="index.html">← Balu-Mail</a></p>
 <h1>Privacy Policy</h1>
-<p class="stand">Last updated: December 10, 2026 · <a href="datenschutz.html">Deutsche Fassung</a></p>
-<h2>Who we are</h2>
-<p>Balu-Mail is a private, non-commercial email client developed by Jens Schlosser. Contact: <a href="mailto:leuterod@gmx.com">leuterod@gmx.com</a>.</p>
-<h2>Your data stays on your device</h2>
-<p>Balu-Mail runs on your own device (Windows PC, Android phone, or a website you host yourself). There is no Balu-Mail server. The developer does not receive any of your data. Account passwords and sign-in tokens are stored encrypted on your device and are only sent to your own email provider.</p>
-<h2>Google user data (Google Calendar)</h2>
-<p>If you choose to connect your Google Calendar, Balu-Mail requests access to your calendar (scope <code>https://www.googleapis.com/auth/calendar</code>) and your email address (<code>openid email</code>).</p>
+<p class="stand">Effective date: December 10, 2026 · <a href="datenschutz.html">Deutsche Fassung</a></p>
+
+<h2>1. Who we are</h2>
+<p>Balu-Mail ("the app") is a free, non-commercial email and calendar client for Windows, Android and self-hosted web use, developed by Jens Schlosser, Germany. Contact for all privacy questions: <a href="mailto:leuterod@gmx.com">leuterod@gmx.com</a>.</p>
+
+<h2>2. Summary</h2>
 <ul>
-  <li><b>Use:</b> solely to display your calendar events inside Balu-Mail and to create, update or delete events that you create, update or delete in Balu-Mail (two-way sync).</li>
-  <li><b>Storage:</b> the refresh token and event data are stored only on your own devices (encrypted) and, if you enable device sync, encrypted in a folder of your own mailbox.</li>
-  <li><b>Sharing:</b> Google user data is never transferred to the developer or any third party, never sold, never used for advertising, and never used to develop, improve or train AI/ML models.</li>
-  <li><b>Revoking:</b> disconnect in Balu-Mail at any time or revoke access at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
+  <li>The app runs entirely on the user's own device. There is <b>no Balu-Mail server</b> and the developer <b>does not collect, receive or store any user data</b>.</li>
+  <li>The app only connects to services the user sets up: their own email providers, optionally their Google Calendar, optionally their Microsoft account, and GitHub/Google Play for updates.</li>
+  <li>No advertising, no analytics, no tracking, no sale of data.</li>
 </ul>
-<p>Balu-Mail's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
-<h2>Microsoft accounts</h2>
-<p>For Outlook/Hotmail/Live addresses Balu-Mail can sign in with Microsoft to read your mailbox via IMAP and send via SMTP. The token is stored encrypted on your device and never shared.</p>
-<h2>Other connections</h2>
-<p>Update checks contact GitHub (except the Google Play version). No ads, no analytics, no tracking. Remote images in emails are only loaded after you click "show images".</p>
-<h2>Deletion</h2>
-<p>Uninstalling Balu-Mail or removing an account deletes the related data from your device. Sync data in your mailbox is removed by turning sync off or deleting the "Balu-Mail-Sync" folder.</p>
+
+<h2>3. Data the app accesses and why</h2>
+<table>
+  <tr><th>Data</th><th>Purpose</th><th>Where it is stored</th></tr>
+  <tr><td>Email account address, server settings, password or sign-in token</td><td>To connect to the user's own email provider (IMAP/SMTP) to receive and send mail</td><td>Encrypted, on the user's device only</td></tr>
+  <tr><td>Emails</td><td>To display, search, move and delete the user's emails</td><td>Fetched from the provider; temporary cache on the user's device</td></tr>
+  <tr><td>Calendar events created in the app</td><td>To show the user's appointments and reminders</td><td>On the user's device</td></tr>
+  <tr><td>Google Calendar events (optional)</td><td>Two-way calendar sync (see section 4)</td><td>On the user's device</td></tr>
+  <tr><td>Google account email address (optional)</td><td>To show which Google account is connected</td><td>On the user's device</td></tr>
+</table>
+
+<h2>4. Google user data</h2>
+<p>Connecting a Google Calendar is optional. When the user chooses "Sign in with Google" inside the app, Google asks for consent to these scopes:</p>
+<ul>
+  <li><code>https://www.googleapis.com/auth/calendar</code> – to read the user's calendars and events and to create, update and delete events.</li>
+  <li><code>openid</code> and <code>email</code> – to display the email address of the connected Google account.</li>
+</ul>
+<p><b>How Google user data is used:</b> exclusively to provide the calendar feature the user requested: events from the user's Google Calendar are shown in the Balu-Mail calendar, and events the user creates, changes or deletes in Balu-Mail are written back to their Google Calendar. The data is accessed only when the user uses the calendar or when the app synchronises in the background on the user's behalf.</p>
+<p><b>How Google user data is stored and protected:</b> the OAuth refresh token and synchronised events are stored only on the user's own devices, encrypted. If the user turns on the optional device sync, this data is stored end-to-end encrypted in a folder of the user's own mailbox, readable only with the user's sync password. Connections to Google use HTTPS/TLS.</p>
+<p><b>Sharing:</b> Google user data is <b>never</b> transferred to the developer or to any third party, never sold, never used for advertising, never used for credit-worthiness or lending purposes, and never used to develop, improve or train generalized artificial intelligence or machine-learning models. No human reads the user's Google data.</p>
+<p><b>Limited Use:</b> Balu-Mail's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+<p><b>Retention and deletion:</b> the user can disconnect Google in the app at any time; the token and synchronised events are then deleted from the device. Uninstalling the app deletes all data. Access can also be revoked at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
+
+<h2>5. Microsoft accounts</h2>
+<p>For Outlook/Hotmail/Live addresses the user can sign in with Microsoft. The app requests permission to read the mailbox via IMAP and send via SMTP (<code>IMAP.AccessAsUser.All</code>, <code>SMTP.Send</code>, <code>offline_access</code>). The token is stored encrypted on the user's device and never shared. Revoke at <a href="https://account.live.com/consent/Manage">account.live.com/consent/Manage</a>.</p>
+
+<h2>6. Other connections</h2>
+<ul>
+  <li><b>Updates:</b> the Windows and directly installed Android versions check GitHub (github.com) for new versions; GitHub can see the device's IP address. The Google Play version is updated through Google Play.</li>
+  <li><b>Remote images</b> in emails are only loaded after the user clicks "show images".</li>
+</ul>
+
+<h2>7. Security</h2>
+<p>Passwords and tokens are encrypted on the device. All connections to email providers, Google and Microsoft use encrypted connections (TLS).</p>
+
+<h2>8. Children</h2>
+<p>The app is a general-purpose email client and is not directed at children under 16.</p>
+
+<h2>9. Your rights</h2>
+<p>Because the developer does not receive any user data, all data remains under the user's control on their own device. Users in the EU may contact us with any question and have the right to lodge a complaint with a data protection authority.</p>
+
+<h2>10. Changes</h2>
+<p>Changes to this policy will be published on this page with a new effective date.</p>
+
+<h2>11. Contact</h2>
+<p>Jens Schlosser · <a href="mailto:leuterod@gmx.com">leuterod@gmx.com</a> · <a href="https://balumail.schl0ss3r.de/">balumail.schl0ss3r.de</a></p>
 </main></body></html>
