@@ -21,12 +21,11 @@
     <button id="btnCompose" class="compose-btn">E-Mail schreiben</button>
     <nav id="nav"></nav>
     <div class="side-footer">
-      <button class="side-link" id="btnFun" aria-pressed="false" title="Briefpapier, Sticker und Animationen"><i data-i="party"></i><span>Spaß-Modus</span><span class="fun-sw" aria-hidden="true"></span></button>
-      <button class="side-link" id="btnOpenEml"><i data-i="attach"></i><span>E-Mail-Datei öffnen</span></button>
-      <button class="side-link" id="btnApk" hidden title="Balu-Mail-App fürs Android-Handy herunterladen"><i data-i="download"></i><span>Handy-App laden</span></button>
       <button class="side-link" id="btnSettings"><i data-i="settings"></i><span>Einstellungen</span></button>
+      <button class="side-link" id="btnApk" hidden title="Balu-Mail-App fürs Android-Handy herunterladen"><i data-i="download"></i><span>Handy-App laden</span></button>
       <button class="side-link" id="btnQuit"><i data-i="power"></i><span>Balu-Mail beenden</span></button>
       <button class="side-link" id="btnLogout" hidden><i data-i="power"></i><span>Abmelden</span></button>
+      <button class="side-ver" id="sideVer" hidden title="Updates"></button>
       <div id="demoBadge" class="demo-badge" hidden>Demo-Modus – Beispieldaten</div>
     </div>
   </aside>
@@ -43,6 +42,8 @@
         <label><input type="radio" name="sscope" value="view" checked> Aktuelle Ansicht durchsuchen</label>
         <label><input type="radio" name="sscope" value="unread"> Nur ungelesene</label>
         <label><input type="radio" name="sscope" value="flagged"> Nur Favoriten</label>
+        <hr>
+        <label><input type="checkbox" id="sAll"> In allen Ordnern suchen</label>
       </div>
     </header>
 

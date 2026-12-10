@@ -606,8 +606,14 @@ MS_ID_RE = re.compile(r"^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-f
 def valid_ms_id(cid):
     return bool(MS_ID_RE.match((cid or "").strip()))
 
+# Fest eingebaute App-Kennungen: Damit muss niemand selbst ein Azure- oder Google-Projekt anlegen.
+# Das ist nur der „Ausweis“ der App – Zugriff gibt es erst, wenn sich jemand mit seinem eigenen Konto
+# anmeldet, und dann nur auf seine eigenen Daten. Eigene Werte in den Einstellungen haben Vorrang.
+BUILTIN_MS_ID = os.environ.get("BALU_MS_ID", "__MS_ID__")
+BUILTIN_GOOGLE = (os.environ.get("BALU_GOOGLE_ID", "__G_ID__"), os.environ.get("BALU_GOOGLE_SECRET", "__G_SEC__"))
+
 def ms_client_id():
-    cid = load_config().get("ms_client_id", "").strip()
+    cid = load_config().get("ms_client_id", "").strip() or BUILTIN_MS_ID
     if not valid_ms_id(cid): raise RuntimeError("Für Microsoft-Konten fehlt noch die App-ID (siehe Konten & Einstellungen).")
     return cid
 
@@ -660,6 +666,7 @@ _g_tokens = {}
 def g_client():
     cfg = load_config()
     cid, sec = (cfg.get("google_client_id") or "").strip(), (cfg.get("google_client_secret") or "").strip()
+    if not cid: cid, sec = BUILTIN_GOOGLE
     if not cid.endswith(".apps.googleusercontent.com") or not sec:
         raise RuntimeError("GOOGLE_SETUP")
     return cid, sec
@@ -866,6 +873,13 @@ def parse_fetch(data):
         })
     return out
 
+def search_uids(typ, d):
+    """Antwort auf UID SEARCH als absteigend sortierte UID-Liste – Fehlerantworten werden nicht als UIDs gelesen."""
+    if typ != "OK":
+        msg = b" ".join(x for x in (d or []) if isinstance(x, bytes)).decode("utf-8", "replace").strip()
+        raise RuntimeError("Der Server konnte die Suche nicht ausführen" + (f" ({msg[:120]})" if msg else "") + ".")
+    return sorted((int(x) for x in (d[0] or b"").split() if x.isdigit()), reverse=True)
+
 def addr_list(hval):
     try:
         return [{"name": a.display_name or "", "email": a.addr_spec or ""} for a in hval.addresses]
@@ -897,8 +911,44 @@ def to_iso(datehdr, internal):
         pass
     return dt.datetime.now().astimezone().isoformat()
 
+def _fix_str(s):
+    """Surrogates (aus 8-Bit-Kopfzeilen ohne Kodierungsangabe oder kaputten UTF-16-Paaren) in echte Zeichen
+    zurückverwandeln – sonst scheitert die Ausgabe mit „surrogates not allowed“."""
+    try:
+        s.encode("utf-8"); return s
+    except UnicodeEncodeError:
+        pass
+    try:
+        raw = s.encode("utf-8", "surrogateescape")
+        try: return raw.decode("utf-8")
+        except UnicodeDecodeError: return raw.decode("cp1252", "replace")
+    except UnicodeEncodeError:
+        pass
+    try:
+        return s.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    except Exception:
+        return s.encode("utf-8", "replace").decode("utf-8")
+
+def fix_text(o):
+    if isinstance(o, str): return _fix_str(o)
+    if isinstance(o, dict): return {fix_text(k): fix_text(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)): return [fix_text(v) for v in o]
+    return o
+
 def summarize(acc_id, folder, rec):
-    hdr = email.message_from_bytes(rec["body"] or b"", policy=email.policy.default)
+    return fix_text(_summarize(acc_id, folder, rec))
+
+def _hdr_from_bytes(raw):
+    """Kopfzeilen lesen; 8-Bit-Zeichen ohne Kodierungsangabe (häufig bei live.de) als UTF-8, sonst Windows-1252."""
+    raw = raw or b""
+    if raw.isascii():
+        return email.message_from_bytes(raw, policy=email.policy.default)
+    try: txt = raw.decode("utf-8")
+    except UnicodeDecodeError: txt = raw.decode("cp1252", "replace")
+    return email.message_from_string(txt, policy=email.policy.default)
+
+def _summarize(acc_id, folder, rec):
+    hdr = _hdr_from_bytes(rec["body"])
     frm = addr_list(safe_header(hdr, "From"))
     to = addr_list(safe_header(hdr, "To"))
     ctype = str(safe_header(hdr, "Content-Type") or "").lower()
@@ -928,7 +978,10 @@ def text_to_html(t: str) -> str:
     esc = re.sub(r"(https?://[^\s<]+)", r'<a href="\1">\1</a>', esc)
     return '<div style="white-space:pre-wrap;font-family:inherit">' + esc + "</div>"
 
-def build_message(acc_id, folder, uid, raw: bytes, flags):
+def build_message(*a, **k):
+    return fix_text(_build_message(*a, **k))
+
+def _build_message(acc_id, folder, uid, raw: bytes, flags):
     msg = email.message_from_bytes(raw, policy=email.policy.default)
     body_html, body_text = None, None
     try:
@@ -1045,8 +1098,10 @@ class ImapAccount:
                     if attempt == 2:
                         raise
 
-    def select(self, c, folder):
-        if self.selected != folder:
+    def select(self, c, folder, fresh=False):
+        """fresh=True öffnet den Ordner neu – sonst sieht z. B. Outlook/live.de neue Mails in einer
+        lange offenen Sitzung nicht (Zähler zeigt sie per STATUS, die Liste bleibt leer)."""
+        if fresh or self.selected != folder:
             typ, d = c.select(q(folder))
             if typ != "OK":
                 raise RuntimeError(f"Ordner „{folder}“ nicht gefunden")
@@ -1098,18 +1153,51 @@ class ImapAccount:
             if f["special"] == kind: return f["path"]
         return None
 
+    def _search(self, c, crit, query):
+        """Volltextsuche. Ohne Umlaute ohne CHARSET – das verstehen alle Server (Outlook/live.de kennt nur
+        US-ASCII und antwortet auf „CHARSET UTF-8“ mit BADCHARSET). Mit Umlauten per UTF-8; lehnt der Server
+        das ab, wird in Absender, Empfänger und Betreff der neuesten Mails gesucht."""
+        extra = [] if crit == ["ALL"] else crit
+        query = re.sub(r"[\r\n\x00]+", " ", query).strip()
+        if query.isascii():
+            typ, d = c.uid("SEARCH", *extra, "TEXT", '"' + query.replace("\\", "\\\\").replace('"', '\\"') + '"')
+            return search_uids(typ, d)
+        try:
+            c.literal = query.encode("utf-8")
+            typ, d = c.uid("SEARCH", "CHARSET", "UTF-8", *extra, "TEXT")
+        except imaplib.IMAP4.abort:
+            raise
+        except imaplib.IMAP4.error as e:
+            if "BADCHARSET" not in str(e).upper(): raise
+            return self._search_local(c, crit, query)
+        if typ != "OK" and "BADCHARSET" in b" ".join(x for x in (d or []) if isinstance(x, bytes)).decode("utf-8", "replace").upper():
+            return self._search_local(c, crit, query)
+        return search_uids(typ, d)
+
+    def _search_local(self, c, crit, query, limit=500):
+        """Ersatzsuche für Server ohne UTF-8-Suche: Kopfzeilen der neuesten Mails selbst durchsuchen."""
+        typ, d = c.uid("SEARCH", *crit)
+        uids = search_uids(typ, d)[:limit]
+        if not uids: return []
+        typ, d = c.uid("FETCH", ",".join(map(str, uids)), "(UID BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT)])")
+        needle, hits = query.casefold(), []
+        for r in parse_fetch(d):
+            hdr = email.message_from_bytes(r["body"] or b"", policy=email.policy.default)
+            text = " ".join(str(safe_header(hdr, h) or "") for h in ("From", "To", "Cc", "Subject")).casefold()
+            if needle in text: hits.append(r["uid"])
+        return sorted(hits, reverse=True)
+
     def messages(self, folder, page=0, filt=None, query=None):
         def fn(c):
-            self.select(c, folder)
+            self.select(c, folder, fresh=(page == 0))
             crit = ["ALL"]
             if filt == "unread": crit = ["UNSEEN"]
             elif filt == "flagged": crit = ["FLAGGED"]
             if query:
-                c.literal = query.encode("utf-8")
-                typ, d = c.uid("SEARCH", "CHARSET", "UTF-8", *([] if crit == ["ALL"] else crit), "TEXT")
+                uids = self._search(c, crit, query)
             else:
                 typ, d = c.uid("SEARCH", *crit)
-            uids = sorted((int(x) for x in (d[0] or b"").split()), reverse=True)
+                uids = search_uids(typ, d)
             chunk = uids[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
             if not chunk:
                 return {"items": [], "total": len(uids)}
@@ -1498,7 +1586,14 @@ def list_messages(acc, folder, page=0, filt=None, query=None, cached=False):
         if page or query: return {"miss": True}
         with _list_lock: e = LIST_CACHE.get(_list_key(acc, folder, filt))
         return dict(e["data"], cached=e["t"]) if e else {"miss": True}
-    data = client(acc).messages(folder, page, filt, query)
+    try:
+        data = client(acc).messages(folder, page, filt, query)
+    except Exception as ex:
+        # Kurz keine Verbindung (Handy wacht auf, WLAN wechselt): letzten Stand zeigen statt Fehler
+        if net_error(ex) and not page and not query:
+            with _list_lock: e = LIST_CACHE.get(_list_key(acc, folder, filt))
+            if e: return dict(e["data"], cached=e["t"], stale=True, net_error=NET_MSG)
+        raise
     if not page and not query: list_cache_put(acc, folder, filt, data)
     return data
 
@@ -1519,7 +1614,12 @@ def folders_of(acc_id):
     tw = getattr(cl, "_twin", None)
     if tw is None:
         tw = cl._twin = ImapAccount(cl.acc)
-    r = tw.list_folders()
+    try:
+        r = tw.list_folders()
+    except Exception as e:
+        if net_error(e) and cl.folders:
+            return cl.folders          # kurz keine Verbindung (z. B. Handy wacht gerade auf): letzten Stand zeigen
+        raise
     cl.folders = r
     return r
 
@@ -1661,10 +1761,10 @@ def upd_dir():
 
 _apk_lock = threading.Lock()
 
-def apk_file():
+def apk_file(rel=None):
     """Neueste Handy-App aus dem GitHub-Release holen (zwischengespeichert) – für den Download über die Webseite."""
     tok = upd_token()
-    rel = upd_latest(tok)
+    rel = rel or upd_latest(tok)
     ver = re.sub(r"[^\w.]", "", (rel.get("tag_name") or "").lstrip("vV")) or "neu"
     asset = next((a for a in rel.get("assets", []) if (a.get("name") or "").lower().endswith(".apk")), None)
     if not asset:
@@ -1683,28 +1783,35 @@ def apk_file():
     return fp
 
 def apk_update_loop():
-    """Handy-App: neue App-Version im WLAN laden und über Android installieren, wenn die App nicht offen ist."""
+    """Handy-App: neue App-Version im WLAN laden und über Android installieren, sobald die App nicht auf dem
+    Bildschirm ist. Gewartet wird nach der Uhrzeit in kurzen Schritten: Im Ruhezustand des Handys steht die
+    Laufzeit-Uhr von Python still – eine Pause von 3 Stunden dauerte sonst oft Tage."""
     try:
         from java import jclass
         U = jclass("de.balumail.app.Updater")
     except Exception:
         return
-    if STOP.wait(120): return
+    due = time.time() + 90
+    ready = None                       # (Version, Datei): geladen, wird eingespielt, sobald die App im Hintergrund ist
     tried = {}
-    while not STOP.is_set():
+    while not STOP.wait(30):
         try:
             tok = upd_token()
-            if upd_cfg().get("auto", True) and U.unmetered() and not U.isForeground():
+            if not upd_cfg().get("auto", True):
+                continue
+            now = time.time()
+            if now >= due and U.unmetered():
+                due = now + 3600
                 rel = upd_latest(tok)
                 latest = (rel.get("tag_name") or "").lstrip("vV")
-                if vtuple(latest) > vtuple(str(U.appVersion())) and time.time() - tried.get(latest, 0) > 12 * 3600:
-                    fp = apk_file()
-                    if not U.isForeground():
-                        tried[latest] = time.time()
-                        U.install(fp)
+                ready = (latest, apk_file(rel)) if vtuple(latest) > vtuple(str(U.appVersion())) else None
+            if ready and vtuple(ready[0]) > vtuple(str(U.appVersion())) and os.path.isfile(ready[1]) \
+                    and not U.isForeground() and now - tried.get(ready[0], -1e12) > 12 * 3600:
+                tried[ready[0]] = now
+                U.install(ready[1])
         except Exception as e:
+            due = time.time() + 900        # z. B. kein Netz: in 15 Minuten erneut
             say("App-Update:", e)
-        if STOP.wait(3 * 3600): return
 
 # Stille Updates: Neue Programmdateien (balumail.py + web/) landen im Datenordner,
 # der ohne Administratorrechte beschreibbar ist. Beim Start und nach einem Update
@@ -1814,11 +1921,33 @@ def load_newer_module():
 def upd_installable():
     return True
 
+UPD_AUTO = {"last": 0.0}
+UPD_EVERY = 600        # Sekunden: so oft sieht eine laufende Balu-Mail von selbst nach (solange die Oberfläche offen ist)
+
+def upd_log(text):
+    """Kurzer Verlauf der Update-Prüfungen (Einstellungen › Updates) – bleibt über Neustarts erhalten."""
+    try:
+        p = os.path.join(upd_dir(), "verlauf.json")
+        try:
+            with open(p, encoding="utf-8") as f: log = json.load(f)
+        except Exception: log = []
+        log.append([dt.datetime.now().astimezone().strftime("%d.%m. %H:%M"), VERSION, text])
+        with open(p, "w", encoding="utf-8") as f: json.dump(log[-25:], f, ensure_ascii=False)
+    except Exception:
+        pass
+
+def upd_log_read():
+    try:
+        with open(os.path.join(upd_dir(), "verlauf.json"), encoding="utf-8") as f: return json.load(f)[-25:]
+    except Exception:
+        return []
+
 def upd_check(download=True):
     with _upd_lock:
         if UPD["state"] in ("checking", "downloading"):
             return
         UPD.update(state="checking", error="")
+        UPD_AUTO["last"] = time.time()
     try:
         tok = upd_token()
         rel = upd_latest(tok)
@@ -1877,8 +2006,35 @@ def upd_check(download=True):
         try: os.remove(zp)
         except OSError: pass
         UPD.update(state="ready", file=os.path.join(prog_dir(), "balumail.py"), progress=100)
+        upd_log(f"Version {latest} geladen")
     except Exception as e:
         UPD.update(state="error", error=str(e) if isinstance(e, RuntimeError) else "Update fehlgeschlagen: " + friendly(e))
+        upd_log("Fehler: " + UPD["error"])
+
+def upd_check_due():
+    """Von der Oberfläche jede Minute aufgerufen: alle UPD_EVERY Sekunden im Hintergrund nachsehen."""
+    if time.time() - UPD_AUTO["last"] > UPD_EVERY and UPD["state"] not in ("checking", "downloading", "ready"):
+        threading.Thread(target=upd_check_auto, daemon=True).start()
+
+def android_foreground():
+    """Ist die Balu-Mail-App auf dem Handy gerade im Vordergrund? (im Zweifel: ja)"""
+    if not ANDROID: return True
+    try:
+        from java import jclass
+        return bool(jclass("de.balumail.app.Updater").isForeground())
+    except Exception:
+        return True
+
+def upd_check_auto():
+    """Prüfung beim Öffnen bzw. Zurückkehren in Balu-Mail: höchstens alle 2 Minuten, nur mit „Automatisch“.
+    Ein geladenes Update spielt die Oberfläche danach von selbst ein (nicht mitten im Schreiben)."""
+    c = upd_cfg()
+    if play_build() or DEMO or not c.get("auto", True):
+        return
+    if time.time() - UPD_AUTO["last"] < 120 or UPD["state"] in ("checking", "downloading", "ready"):
+        return
+    UPD_AUTO["last"] = time.time()
+    upd_check(True)
 
 def download_forced():
     return getattr(_upd_force, "on", False)
@@ -1892,7 +2048,7 @@ def upd_status():
     he = host_exe()
     return {"broken": bi if bi and vtuple(bi.get("version", "0")) > vtuple(VERSION) else None, "version": VERSION,
             "msi_needed": bool(he and not os.path.isfile(os.path.join(os.path.dirname(he), "Microsoft.Web.WebView2.Core.dll"))), "configured": True, "auto": c.get("auto", True),
-            "android": ANDROID, "installable": True, "token_url": UPDATE_TOKEN_URL, "play": play_build(),
+            "android": ANDROID, "installable": True, "token_url": UPDATE_TOKEN_URL, "play": play_build(), "log": upd_log_read(),
             **{k: v for k, v in UPD.items() if k != "file"}}
 
 def upd_save(data):
@@ -1921,6 +2077,7 @@ def upd_apply():
     global RESTART
     if not newer_program():
         raise RuntimeError("Es liegt kein Update bereit.")
+    upd_log(f"Version {file_version(newer_program())} eingespielt")
     RESTART = True
     STOP.set()
     threading.Thread(target=lambda: (time.sleep(.4), SERVER and SERVER.shutdown()), daemon=True).start()
@@ -1933,10 +2090,12 @@ def upd_loop():
     while not STOP.is_set():
         try:
             c = upd_cfg()
-            if c.get("auto", True):
-                if time.time() - last > 1800 or UPD["state"] == "error" and time.time() - last > 600:
+            if c.get("auto", True) and not play_build():
+                if time.time() - max(last, UPD_AUTO["last"]) > 1800 or UPD["state"] == "error" and time.time() - last > 600:
                     last = time.time(); upd_check(True)
-                if UPD["state"] == "ready" and time.time() - LAST_HIT > 180:
+                # Einspielen, wenn niemand zuschaut. Auf dem Handy fragt die Oberfläche auch im Hintergrund
+                # weiter nach – dort zählt, ob die App gerade offen ist.
+                if UPD["state"] == "ready" and (time.time() - LAST_HIT > 180 or not android_foreground()):
                     upd_apply(); return
         except Exception:
             pass
@@ -2615,7 +2774,6 @@ def ics_fetch(s):
     text = data.decode("utf-8", "replace")
     if "BEGIN:VCALENDAR" not in text.upper():
         if google: raise RuntimeError(GOOGLE_ICS_HINT)
-
         raise RuntimeError("Unter dieser Adresse liegt kein Kalender, sondern eine normale Webseite. Bitte die Adresse des Kalenders selbst nehmen (endet oft auf .ics oder ist mit „iCal“, „ICS“ oder „Kalender abonnieren“ beschriftet) – siehe Hilfe unter dem Eingabefeld.")
     kal_cache_put(s["id"], {"ics": text, "fetched": time.time()})
 
@@ -3069,23 +3227,34 @@ def _fails(ip):
     _SH["fails"][ip] = lst
     return lst
 
-def server_login(ip, password, code, keep):
+# Authy (Anmeldedienst im Heimnetz, VM 111): Caddy prüft die Anmeldung per forward_auth und reicht den
+# Benutzernamen als X-Auth-User weiter. Dem Kopf wird nur geglaubt, wenn die Anfrage vom Proxy kommt.
+AUTHY_PROXY = os.environ.get("BALU_AUTHY_PROXY", "10.10.50.15")
+
+def authy_users():
+    return [x.lower() for x in ((server_cfg() or {}).get("authy_users") or ["jschlo2201"])]
+
+def new_session(keep):
+    sid = secrets.token_urlsafe(32)
+    life = 30 * 86400 if keep else 12 * 3600
+    _SH["sessions"][sid] = {"csrf": secrets.token_urlsafe(24), "exp": time.time() + life, "life": life}
+    return sid, life
+
+def server_login(ip, password, code, keep, authy=False):
     if len(_fails(ip)) >= 5:
         raise PermissionError("Zu viele Fehlversuche – bitte 15 Minuten warten.")
     allf = sum(len(v) for v in _SH["fails"].values())
     if allf >= 20: time.sleep(3)
     c = server_cfg()
     key = _verify_password(password or "")
-    if key is None or not totp_ok(c["totp"], code):
+    # Mit Authy ist der zweite Faktor schon erledigt – das Passwort braucht es nur zum Entschlüsseln
+    if key is None or (not authy and not totp_ok(c["totp"], code)):
         _SH["fails"].setdefault(ip, []).append(time.time())
         time.sleep(1)
         raise PermissionError("Passwort oder Code falsch.")
     _SH["fails"].pop(ip, None)
     _SH["key"] = key
-    sid = secrets.token_urlsafe(32)
-    life = 30 * 86400 if keep else 12 * 3600
-    _SH["sessions"][sid] = {"csrf": secrets.token_urlsafe(24), "exp": time.time() + life, "life": life}
-    return sid, life
+    return new_session(keep)
 
 # --------------------------------------------------------------------------
 # HTTP-Server
@@ -3120,6 +3289,15 @@ class Handler(BaseHTTPRequestHandler):
             return xff.split(",")[-1].strip()
         return ip
 
+    def _authy_user(self):
+        """Über Authy angemeldeter Benutzer (nur wenn die Anfrage vom Caddy-Proxy kommt), sonst None."""
+        if not SERVER_MODE: return None
+        ip = self.client_address[0]
+        if ip.startswith("::ffff:"): ip = ip[7:]
+        if ip != AUTHY_PROXY: return None
+        u = (self.headers.get("X-Auth-User") or "").strip().lower()
+        return u if u and u in authy_users() else None
+
     def _session(self):
         ck = self.headers.get("Cookie") or ""
         m = re.search(SESSION_COOKIE + r"=([A-Za-z0-9_\-]+)", ck)
@@ -3137,7 +3315,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Set-Cookie", f"{SESSION_COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age={life}{sec}")
 
     def _json(self, obj, status=200):
-        b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        try:
+            b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError:   # kaputt kodierte Zeichen aus einer Mail – reparieren statt abbrechen
+            b = json.dumps(fix_text(obj), ensure_ascii=False).encode("utf-8", "replace")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -3178,6 +3359,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
         if not u.path.startswith("/api/"):
             if SERVER_MODE and u.path in ("/", "/index.html") and not self._session():
+                if self._authy_user() and _SH["key"] is not None:
+                    # Per Authy angemeldet und Daten schon entschlüsselt: direkt hinein, ohne eigene Anmeldung
+                    sid, life = new_session(False)
+                    self.send_response(302); self._cookie(sid, life)
+                    self.send_header("Location", "/"); self.send_header("Content-Length", "0")
+                    self.end_headers(); return
                 return self._static("/login.html")
             return self._static(u.path)
         if not self._auth(qs): return self._err("Nicht angemeldet", 401)
@@ -3206,10 +3393,14 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = load_config()
                 return self._json({"ms_client_id": cfg.get("ms_client_id", "") if valid_ms_id(cfg.get("ms_client_id", "")) else "", "fun": cfg.get("fun", {}),
                                    "google_client_id": cfg.get("google_client_id", ""), "google_secret_set": bool(cfg.get("google_client_secret")),
+                                   "google_builtin": BUILTIN_GOOGLE[0].endswith(".apps.googleusercontent.com"), "ms_builtin": valid_ms_id(BUILTIN_MS_ID),
                                    "logo": cur_logo(), "logos": LOGOS, "compose": compose_defaults(cfg),
                                    "feiertage_land": cfg.get("feiertage_land", ""), "laender": BUNDESLAENDER,
                                    "notify_intervals": (cfg.get("notify") or {}).get("intervals") or {}, "notify_default": NOTIFY_DEFAULT})
             if u.path == "/api/update":
+                c = upd_cfg()
+                if c.get("auto", True) and not play_build() and not DEMO:
+                    upd_check_due()
                 return self._json(upd_status())
             if u.path == "/api/app.apk":
                 if not SERVER_MODE: return self._err("Nur auf der Webseite verfügbar", 404)
@@ -3272,6 +3463,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers(); self.wfile.write(data); return
             return self._err("Unbekannt", 404)
         except Exception as e:
+            if u.path in ("/api/messages", "/api/folders", "/api/message") and net_error(e):
+                # Kennzeichen „net“: Die Oberfläche meldet kurze Verbindungsprobleme nicht bei jedem Abruf
+                return self._json({"error": NET_MSG, "net": True}, 503)
             return self._err(friendly(e), 500)
 
     def do_POST(self):
@@ -3281,7 +3475,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("X-Requested-With") != "BaluMail": return self._err("Nicht erlaubt", 403)
             try:
                 d = self._body()
-                sid, life = server_login(self._client_ip(), d.get("password", ""), d.get("code", ""), bool(d.get("keep")))
+                sid, life = server_login(self._client_ip(), d.get("password", ""), d.get("code", ""), bool(d.get("keep")),
+                                         authy=bool(self._authy_user()))
             except PermissionError as e:
                 return self._err(str(e), 401)
             except Exception:
@@ -3449,6 +3644,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(rem_set(data.get("key"), data.get("val")))
             if u.path == "/api/update/msi":
                 return self._json(msi_install())
+            if u.path == "/api/update/check" and data.get("auto"):
+                threading.Thread(target=upd_check_auto, daemon=True).start()
+                time.sleep(.2)
+                return self._json(upd_status())
             if u.path == "/api/update/check":
                 def _forced():
                     _upd_force.on = True
@@ -3494,6 +3693,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = data.replace(b"__TOKEN__", se["csrf"].encode() if se else b"")
             else:
                 data = data.replace(b"__TOKEN__", TOKEN.encode() if TOKEN_IN_PAGE else b"")
+        if fp.endswith("login.html"):
+            data = data.replace(b"__AUTHY__", b"1" if self._authy_user() else b"")
         if fp.endswith(".html"):
             data = data.replace(b"__LOGO__", cur_logo().encode())   # gewähltes Programm-Symbol (Fenster, Taskleiste, Kopfzeile)
         ctype = mimetypes.guess_type(fp)[0] or "application/octet-stream"
@@ -3506,6 +3707,14 @@ class Handler(BaseHTTPRequestHandler):
 
 def _send_with_bcc(c, em, rcpts):
     c.send(em, rcpts)
+
+NET_MSG = "Keine Verbindung zum Mail-Server"
+
+def net_error(e):
+    """Verbindungsproblem (kein Netz, Zeitüberschreitung, Abbruch) – kein Fehler im Konto selbst."""
+    if isinstance(e, imaplib.IMAP4.abort): return True
+    if isinstance(e, imaplib.IMAP4.error): return False
+    return isinstance(e, (OSError, EOFError, TimeoutError))
 
 def friendly(e):
     s = str(e)
@@ -3782,6 +3991,11 @@ def _merge(remote):
         if st.get("google_updated", 0) > cfg.get("google_updated", 0):
             for k in ("google_client_id", "google_client_secret", "google_updated"): cfg[k] = st.get(k, "")
             changed = True
+        if isinstance(st.get("prefs"), dict) and st.get("prefs_updated", 0) > cfg.get("prefs_updated", 0):
+            pr = st["prefs"]
+            if pr.get("feiertage_land", "") in BUNDESLAENDER: cfg["feiertage_land"] = pr.get("feiertage_land", "")
+            if isinstance(pr.get("notify_intervals"), dict): cfg.setdefault("notify", {})["intervals"] = pr["notify_intervals"]
+            cfg["prefs_updated"] = st["prefs_updated"]; changed = True
         if st.get("logo_updated", 0) > cfg.get("logo_updated", 0) and st.get("logo") in LOGOS:
             cfg["logo"] = st["logo"]; cfg["logo_updated"] = st["logo_updated"]; changed = True
             threading.Thread(target=logo_apply, args=(st["logo"],), daemon=True).start()
@@ -3796,11 +4010,6 @@ def _merge(remote):
                 if em in lgt and dec_pw(lgt[em]) == t: continue
                 lgt[em] = enc_pw(t); _g_tokens.pop(em, None); changed = True
         if newer: cfg["google_tokens_updated"] = st["google_tokens_updated"]
-        if isinstance(st.get("prefs"), dict) and st.get("prefs_updated", 0) > cfg.get("prefs_updated", 0):
-            pr = st["prefs"]
-            if pr.get("feiertage_land", "") in BUNDESLAENDER: cfg["feiertage_land"] = pr.get("feiertage_land", "")
-            if isinstance(pr.get("notify_intervals"), dict): cfg.setdefault("notify", {})["intervals"] = pr["notify_intervals"]
-            cfg["prefs_updated"] = st["prefs_updated"]; changed = True
         if isinstance(st.get("compose"), dict) and st.get("compose_updated", 0) > cfg.get("compose_updated", 0):
             cfg["compose"] = st["compose"]; cfg["compose_updated"] = st["compose_updated"]; changed = True
         # Update-Schlüssel: neueren übernehmen, fehlenden immer ergänzen

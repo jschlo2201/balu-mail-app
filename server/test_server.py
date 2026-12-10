@@ -1,6 +1,6 @@
 """Kurztest für den Webseiten-Modus (läuft auf GitHub bei jedem Bau)."""
 import http.client, json, os, re, subprocess, sys, tempfile, time
-home = tempfile.mkdtemp(); env = dict(os.environ, HOME=home)
+home = tempfile.mkdtemp(); env = dict(os.environ, HOME=home, BALU_AUTHY_PROXY="127.0.0.1")
 app = os.path.join(os.path.dirname(__file__), "..", "app", "balumail.py")
 out = subprocess.run([sys.executable, app, "--server-setup"], input="TestPasswort123\nTestPasswort123\n", env=env, capture_output=True, text=True).stdout
 secret = re.search(r"secret=([A-Z2-7]+)", out).group(1)
@@ -34,6 +34,14 @@ try:
     assert "t=__BMT__" in m_url, "Platzhalter fehlt: " + m_url
     assert req("GET", m_url.replace("__BMT__", tok), ck=ck)[0] != 401, "Bild mit Sitzungsschlüssel abgelehnt"
     assert req("GET", m_url, ck=ck)[0] == 401, "Bild ohne gültigen Schlüssel erlaubt"
+    # Authy: fremder Benutzer zählt nicht, richtiger Benutzer braucht keinen Code und kommt danach direkt hinein
+    au = {"X-Requested-With": "BaluMail", "X-Auth-User": "jschlo2201"}
+    assert req("POST", "/login", {"password": "TestPasswort123", "code": ""}, dict(au, **{"X-Auth-User": "fremd"}))[0] == 401, "fremder Authy-Benutzer akzeptiert"
+    st, ck2, _ = req("POST", "/login", {"password": "TestPasswort123", "code": ""}, au)
+    assert st == 200 and ck2, "Anmeldung mit Authy ohne Code fehlgeschlagen"
+    st, ck3, _ = req("GET", "/", h={"X-Auth-User": "jschlo2201"})
+    assert st == 302 and ck3, "Authy-Anmeldung führt nicht direkt hinein"
+    assert req("GET", "/", h={"X-Auth-User": "fremd"})[0] == 200, "fremder Benutzer kommt direkt hinein"
     print("WEBSEITEN-MODUS OK")
 finally:
     p.terminate()
