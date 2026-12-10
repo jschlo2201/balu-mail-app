@@ -14,8 +14,8 @@ android {
         applicationId = "de.balumail.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = buildNo
-        versionName = "1.0.$buildNo"
+        versionCode = 1000 + buildNo   // über den alten Nummern der privaten Version (bis 1.0.7x)
+        versionName = "2.0.$buildNo"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 

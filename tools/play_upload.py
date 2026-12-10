@@ -30,7 +30,7 @@ def upload(aab, notes):
         b = call("POST", f"{UP}/edits/{edit}/bundles?uploadType=media", data=f.read(), ctype="application/octet-stream")
     vc = str(b["versionCode"])
     print("Hochgeladen: versionCode", vc)
-    rel = {"name": f"1.0.{vc}", "versionCodes": [vc], "status": "completed",
+    rel = {"name": f"2.0.{int(vc) - 1000}", "versionCodes": [vc], "status": "completed",
            "releaseNotes": [{"language": "de-DE", "text": (notes or "Neue Version")[:480]}]}
     try:
         call("PUT", f"{API}/edits/{edit}/tracks/internal", {"track": "internal", "releases": [rel]})
