@@ -44,7 +44,7 @@ jobs:
           $f = "build\Balu-Mail\balumail.py"
           $src = Get-Content $f -Raw -Encoding UTF8
           if (-not $src.Contains('VERSION = "1.0.0"')) { throw "Versionszeile nicht gefunden" }
-          $src.Replace('VERSION = "1.0.0"', 'VERSION = "1.0.${{ github.run_number }}"') | Set-Content $f -Encoding UTF8 -NoNewline
+          $src.Replace('VERSION = "1.0.0"', 'VERSION = "2.0.${{ github.run_number }}"') | Set-Content $f -Encoding UTF8 -NoNewline
 
       - name: Kurztest mit eingebettetem Python
         shell: pwsh
@@ -63,7 +63,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $v = "1.0.${{ github.run_number }}.0"
+          $v = "2.0.${{ github.run_number }}.0"
           (Get-Content launcher\BaluMail.cs -Raw).Replace('"1.0.0.0"', "`"$v`"") | Set-Content launcher\BaluMail.cs -Encoding UTF8
           # WebView2 (Microsoft) für das eigene Programmfenster
           Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.2903.40" -OutFile wv2.zip
@@ -84,7 +84,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          wix build installer\Package.wxs -arch x64 -d Version=1.0.${{ github.run_number }} -bindpath src=build\Balu-Mail -o Balu-Mail.msi
+          wix build installer\Package.wxs -arch x64 -d Version=2.0.${{ github.run_number }} -bindpath src=build\Balu-Mail -o Balu-Mail.msi
           if ($LASTEXITCODE -ne 0) { throw "WiX-Fehler" }
           if ((Get-Item Balu-Mail.msi).Length -lt 5MB) { throw "MSI zu klein – Dateien fehlen" }
 
@@ -321,8 +321,8 @@ jobs:
       - name: Programm-Paket für stille Updates (balumail.py + web)
         run: |
           mkdir -p paket && cp app/balumail.py paket/ && cp -r app/web paket/web
-          sed -i 's/^VERSION = "1.0.0"/VERSION = "1.0.${{ github.run_number }}"/' paket/balumail.py
-          grep -q '^VERSION = "1.0.${{ github.run_number }}"' paket/balumail.py
+          sed -i 's/^VERSION = "1.0.0"/VERSION = "2.0.${{ github.run_number }}"/' paket/balumail.py
+          grep -q '^VERSION = "2.0.${{ github.run_number }}"' paket/balumail.py
           python3 -m py_compile paket/balumail.py && rm -rf paket/__pycache__
           (cd paket && zip -qr ../Balu-Mail-Programm.zip balumail.py web)
           unzip -l Balu-Mail-Programm.zip | tail -3
@@ -334,8 +334,8 @@ jobs:
             gh release delete "$t" -R "$R" --yes --cleanup-tag || true
           done
           printf '**Herunterladen:** Balu-Mail.msi für Windows · Balu-Mail.apk für Android-Handys (Anleitung siehe README).\nBalu-Mail-Programm.zip wird nur für die automatischen Updates gebraucht.\n\nÄnderung:\n%s\n' "${COMMIT_MSG:-manueller Build}" > notes.md
-          gh release create "v1.0.${{ github.run_number }}" -R "$R" --latest \
-            --title "Balu-Mail 1.0.${{ github.run_number }}" --notes-file notes.md \
+          gh release create "v2.0.${{ github.run_number }}" -R "$R" --latest \
+            --title "Balu-Mail 2.0.${{ github.run_number }}" --notes-file notes.md \
             Balu-Mail.msi Balu-Mail.apk Balu-Mail-Programm.zip
           # nur die letzten 5 Versionen aufbewahren
           for t in $(gh release list -R "$R" --limit 100 --json tagName,isDraft,createdAt -q '[.[] | select(.isDraft | not)] | sort_by(.createdAt) | reverse | .[5:] | .[].tagName'); do
