@@ -341,6 +341,18 @@ jobs:
           for t in $(gh release list -R "$R" --limit 100 --json tagName,isDraft,createdAt -q '[.[] | select(.isDraft | not)] | sort_by(.createdAt) | reverse | .[5:] | .[].tagName'); do
             gh release delete "$t" -R "$R" --yes --cleanup-tag || true
           done
+      - name: Downloads auf balu-mail.de aktualisieren (Startseite, GitHub Pages)
+        run: |
+          # Startseite aus dem Zweig gh-pages holen, neue MSI/APK hineinlegen und als einzelnen Stand
+          # neu schreiben (ältere Programmdateien sollen sich dort nicht ansammeln)
+          git fetch -q --depth=1 origin gh-pages
+          rm -rf site && mkdir site && git archive origin/gh-pages | tar -x -C site
+          rm -rf site/download && mkdir -p site/download
+          cp Balu-Mail.msi Balu-Mail.apk site/download/
+          echo "2.0.${{ github.run_number }}" > site/download/version.txt
+          cd site && git init -q -b gh-pages && git add -A
+          git -c user.name="Balu-Mail Build" -c user.email="info@balu-mail.de" commit -qm "Downloads 2.0.${{ github.run_number }}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
 
   playstore:
     name: In den Play Store hochladen (interner Test)
