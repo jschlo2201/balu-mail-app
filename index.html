@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Balu-Mail – ein E-Mail-Programm für alle Ihre Adressen</title>
+<meta name="description" content="Balu-Mail: kostenloses E-Mail-Programm für Windows, Android und als eigene Webseite. Alle Adressen in einem Posteingang, Kalender mit Erinnerungen.">
+<link rel="icon" href="logo.svg">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font:16px/1.6 Roboto,"Segoe UI",system-ui,Arial,sans-serif;color:#1f1f1f;background:#f4f6fa}
+  header{background:linear-gradient(135deg,#1a6fe6,#2bc4a8);color:#fff;padding:20px 20px 64px;text-align:center}
+  .hero{position:relative;width:760px;height:250px;margin:28px auto 0}
+  .hero .lg{position:absolute;border-radius:24%;box-shadow:0 8px 22px rgba(0,0,0,.25)}
+  .hero h1{position:absolute;left:0;right:0;top:150px;margin:0;font-size:52px;line-height:80px}
+  header p{margin:0 auto;max-width:620px;font-size:18px;opacity:.95}
+  @media (max-width:800px){.hero{width:auto;height:auto}.hero .side{display:none}.hero .lg.main{position:static;display:block;margin:16px auto 0;width:110px !important;height:110px !important}.hero h1{position:static;margin:12px 0 8px;font-size:38px;line-height:1.2}}
+  main{max-width:860px;margin:-30px auto 40px;padding:0 16px}
+  .card{background:#fff;border-radius:16px;padding:24px 26px;box-shadow:0 6px 24px rgba(20,40,80,.07);margin-bottom:18px}
+  h2{margin:0 0 10px;font-size:21px;color:#1a6fe6}
+  ul{margin:0;padding-left:20px}
+  .btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
+  .btn{display:inline-block;padding:11px 20px;border-radius:24px;background:#1a6fe6;color:#fff;text-decoration:none;font-weight:500}
+  .btn.ghost{background:#e8f0fe;color:#1a6fe6}
+  .hint{color:#666;font-size:14px;margin:10px 0 0}
+  .btns.dl{justify-content:center;gap:140px;margin:14px 0 4px}
+  .btns.dl .btn{min-width:140px;text-align:center}
+  #dlVer{text-align:center}
+  @media (max-width:520px){.btns.dl{gap:16px}}
+  footer{text-align:center;color:#666;font-size:14px;padding:10px 16px 40px}
+  footer a{color:#1a6fe6}
+</style>
+</head>
+<body>
+<header>
+  <div class="hero">
+    <img class="lg side" src="logos/leuchten.svg" alt="" style="left:48px;top:148px;width:84px;height:84px">
+    <img class="lg main" src="logos/balu.svg" alt="" style="left:133px;top:42px;width:84px;height:84px">
+    <img class="lg side" src="logos/stempel.svg" alt="" style="left:325px;top:-15px;width:110px;height:110px">
+    <img class="lg side" src="logos/origami.svg" alt="" style="left:543px;top:42px;width:84px;height:84px">
+    <img class="lg side" src="logos/siegel.svg" alt="" style="left:628px;top:148px;width:84px;height:84px">
+    <h1>Balu-Mail</h1>
+  </div>
+  <p>Ein kostenloses E-Mail-Programm für alle deine Adressen – für Windows, Android und als eigene Webseite.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>Was ist Balu-Mail?</h2>
+    <p>Balu-Mail zeigt die E-Mails all Ihrer Adressen (GMX, WEB.DE, Gmail, Outlook, T-Online, iCloud …) in einem gemeinsamen Posteingang. Die Bedienung ist an bekannte Webmail-Oberflächen angelehnt: Löschen und Gelesen direkt an jeder Mail, Ordner, Suche über alle Ordner und ein Kalender mit Erinnerungen.</p>
+    <ul>
+      <li>Alle Konten in einem Posteingang, auf Wunsch auf PC und Handy abgeglichen</li>
+      <li>Kalender mit Tag-, Wochen- und Monatsansicht, Feiertagen, Internet-Kalendern und Abgleich mit dem Google-Kalender</li>
+      <li>Anmeldung bei Microsoft-Konten (Outlook, Hotmail, Live) ohne App-Passwort</li>
+      <li>Kein Balu-Mail-Server: Das Programm verbindet sich direkt mit Ihrem E-Mail-Anbieter</li>
+    </ul>
+  </section>
+  <section class="card">
+    <h2>Herunterladen</h2>
+    <p>Kostenlos, ohne Werbung. Balu-Mail hält sich danach von selbst aktuell.</p>
+    <div class="btns dl">
+      <a class="btn" href="download/Balu-Mail.msi">Für Windows</a>
+      <a class="btn" href="download/Balu-Mail.apk" id="dlAndroid">Für Android</a>
+    </div>
+    <p class="hint" id="dlVer"></p>
+    <p class="hint">Windows zeigt beim ersten Start eventuell „Der Computer wurde durch Windows geschützt“ – dann auf <b>„Weitere Informationen“</b> → <b>„Trotzdem ausführen“</b> klicken. Das kommt nur einmal.</p>
+  </section>
+<script>
+fetch("download/version.txt").then(r => r.ok ? r.text() : "").then(v => { if (v.trim()) document.getElementById("dlVer").textContent = "Aktuelle Version: " + v.trim(); }).catch(() => {});
+</script>
+  <section class="card" lang="en">
+    <h2>About Balu-Mail (English)</h2>
+    <p><b>Balu-Mail is a free email and calendar client</b> for Windows, Android and self-hosted web use. It shows all of a user's email accounts (Gmail, Outlook, GMX, iCloud …) in one inbox and includes a calendar with reminders.</p>
+    <p><b>Why Balu-Mail uses Google user data:</b> users can optionally connect their own Google Calendar. Balu-Mail then requests the Google Calendar scope so it can display the user's calendar events inside the Balu-Mail calendar and save events the user creates, edits or deletes in Balu-Mail back to their Google Calendar (two-way sync). It also reads the user's email address to show which Google account is connected. No other Google data is accessed.</p>
+    <p>All data is processed and stored only on the user's own devices. There is no Balu-Mail server; the developer never receives user data. See the <a href="privacy.html">Privacy Policy</a>.</p>
+  </section>
+  <section class="card">
+    <h2>Google-Kalender in Balu-Mail</h2>
+    <p>Wenn Sie es wünschen, gleicht Balu-Mail Ihre Termine mit Ihrem Google-Kalender ab – in beide Richtungen. Dafür melden Sie sich in Balu-Mail mit Ihrem Google-Konto an und erlauben den Zugriff auf Ihren Kalender. Balu-Mail liest und schreibt dann ausschließlich Ihre eigenen Kalendertermine, damit Sie sie in Balu-Mail sehen, anlegen und ändern können. Die Daten werden nur auf Ihren eigenen Geräten gespeichert und an niemanden weitergegeben. Details stehen in der <a href="datenschutz.html">Datenschutzerklärung</a>.</p>
+  </section>
+</main>
+<footer>
+  Balu-Mail ist ein privates, nicht kommerzielles Projekt von Jens Schlosser · Kontakt: <a href="mailto:info@balu-mail.de">info@balu-mail.de</a><br>
+  <a href="datenschutz.html">Datenschutzerklärung</a> · <a href="nutzungsbedingungen.html">Nutzungsbedingungen</a> · <a href="privacy.html">Privacy Policy (English)</a>
+</footer>
+</body>
+</html>
