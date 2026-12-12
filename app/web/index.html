@@ -12,6 +12,21 @@
 <link rel="stylesheet" href="/fun.css">
 <link rel="stylesheet" href="/kalender.css">
 <script>window.BM_TOKEN = "__TOKEN__"; window.BM_LOGO = "__LOGO__";</script>
+<script>
+/* Wächter: Bricht das Laden ab (z. B. weil Balu-Mail gerade ein Update einspielt und kurz neu startet),
+   bleibt sonst eine halbe Seite ohne Symbole stehen. Läuft app.js nicht an, die Seite selbst neu laden. */
+(function () {
+  var n = 0; try { n = +sessionStorage.getItem("bmReload") || 0; } catch (e) {}
+  function check() {
+    if (window.BM_STARTED) { try { sessionStorage.removeItem("bmReload"); } catch (e) {} return; }
+    try { sessionStorage.setItem("bmReload", n + 1); } catch (e) {}
+    location.reload();
+  }
+  var wait = Math.min(2000 + n * 1500, 15000);
+  window.addEventListener("load", function () { setTimeout(check, wait); });
+  setTimeout(check, wait + 20000);   // falls „load“ nie kommt (Anfrage hängt)
+})();
+</script>
 </head>
 <body>
 <div id="app">

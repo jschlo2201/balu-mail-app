@@ -146,6 +146,7 @@ function initPullRefresh() {
   });
 }
 async function init() {
+  window.BM_STARTED = true;
   initPullRefresh();
   hydrateIcons();
   if (window.Fun) await Fun.load();
