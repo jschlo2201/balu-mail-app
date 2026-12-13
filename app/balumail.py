@@ -404,6 +404,7 @@ def open_url(url):
 def draft_cleanup_all():
     if STOP.wait(20): return
     for a in load_accounts():
+        if acc_manual(a): continue                     # nur von Hand abgefragte Konten nicht anfassen
         try:
             n = draft_cleanup(a["id"])
             if n: say(f"Entwürfe aufgeräumt ({a.get('email')}): {n} ältere Fassungen entfernt")
@@ -3555,7 +3556,7 @@ class Handler(BaseHTTPRequestHandler):
                     for em, sec in data["notify_intervals"].items():
                         try: sec = int(sec)
                         except (TypeError, ValueError): continue
-                        if 120 <= sec <= 86400 and "@" in em: iv[em.lower()[:200]] = sec
+                        if (sec == 0 or 120 <= sec <= 86400) and "@" in em: iv[em.lower()[:200]] = sec   # 0 = nur von Hand
                     cfg.setdefault("notify", {})["intervals"] = iv; cfg["prefs_updated"] = time.time(); sync_soon()
                 new_logo = data.get("logo") in LOGOS and data["logo"] != cur_logo()
                 if new_logo: cfg["logo"] = data["logo"]; cfg["logo_updated"] = time.time()
@@ -4209,12 +4210,19 @@ def set_data_dir(d):
 NOTIFY_DEFAULT = 900                                   # alle 15 Minuten
 
 def notify_interval(acc):
+    """Sekunden zwischen zwei Prüfungen; 0 = nur von Hand (Konto wird nie von selbst abgefragt)."""
     iv = (load_config().get("notify") or {}).get("intervals") or {}
     em = (acc.get("email") or "").lower()
+    v = iv.get(em)
+    if v is None: return NOTIFY_DEFAULT
     try:
-        return max(120, int(iv.get(em) or NOTIFY_DEFAULT))
+        v = int(v)
     except (TypeError, ValueError):
         return NOTIFY_DEFAULT
+    return 0 if v == 0 else max(120, v)
+
+def acc_manual(acc):
+    return notify_interval(acc) == 0
 
 def _notify_file():
     return os.path.join(os.path.dirname(CONFIG_FILE), "benachrichtigungen.json")
@@ -4297,7 +4305,10 @@ def notify_loop():
         for a in accs:
             aid = a.get("id")
             if not aid or now < due.get(aid, 0): continue
-            due[aid] = now + notify_interval(a)
+            ivl = notify_interval(a)
+            if not ivl:                                  # nur von Hand: nicht im Hintergrund abfragen
+                due[aid] = now + 60; st.pop(aid, None); continue
+            due[aid] = now + ivl
             s = st.setdefault(aid, {})
             before = dict(s)
             try:

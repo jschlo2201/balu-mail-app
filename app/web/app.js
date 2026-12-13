@@ -269,11 +269,23 @@ async function loadAccounts() {
   try { S.accounts = await api("/api/accounts"); } catch (e) { toast(e.message, true); S.accounts = []; }
 }
 
-async function loadFolders() {
-  await Promise.all(S.accounts.map(async a => {
-    try { S.folders[a.id] = await api("/api/folders?" + qs({ acc: a.id })); }
-    catch (e) { S.folders[a.id] = S.folders[a.id] || []; accFail(a.id, e); }
-  }));
+// Konten mit „nur von Hand“ (Einstellungen → Neue E-Mails melden) werden nie von selbst abgefragt –
+// nur, wenn man ihr Postfach anklickt bzw. dort aktualisiert. In Sammelansichten fehlen sie.
+S.manual = new Set();
+async function loadManual() {
+  try {
+    const iv = (await api("/api/settings")).notify_intervals || {};
+    S.manual = new Set(S.accounts.filter(a => iv[(a.email || "").toLowerCase()] === 0).map(a => a.id));
+  } catch {}
+}
+const isManual = id => S.manual.has(id);
+async function loadFolderOne(id) {
+  try { S.folders[id] = await api("/api/folders?" + qs({ acc: id })); }
+  catch (e) { S.folders[id] = S.folders[id] || []; accFail(id, e); }
+}
+// explicit: Konto ausdrücklich angeklickt/aktualisiert – dann auch ein „nur von Hand“-Konto abfragen
+async function loadFolders(explicit) {
+  await Promise.all(S.accounts.filter(a => !isManual(a.id) || a.id === explicit).map(a => loadFolderOne(a.id)));
 }
 
 // ---- Abruffehler je Konto
@@ -323,11 +335,16 @@ async function refreshAll(first, quiet) {
   AE.round = round;
   try {
     if (await checkSync() && !first) toast("Mit dem anderen Gerät abgeglichen");
+    await loadManual();
     const before = inboxUnreadTotal();
     if (first && !S.q) await showCachedList(viewSources());   // vom Hintergrunddienst vorgeladene Mails sofort zeigen
     const keep = !first || S.msgs.length > 0;            // beim Start mit Zwischenspeicher: Liste nicht leeren
-    if (S.view.type === "drafts" || S.view.type === "sent") { await loadFolders(); renderNav(); await loadList(keep); }
-    else await Promise.all([loadFolders().then(renderNav), loadList(keep)]);   // Ordner und Mails gleichzeitig laden
+    // „nur von Hand“-Konto: beim automatischen Auffrischen nicht abfragen, nur bei Klick auf Aktualisieren
+    const manualView = S.view.type === "folder" && isManual(S.view.acc);
+    const explicit = manualView && !quiet ? S.view.acc : null;
+    if (manualView && quiet && !S.q) { await loadFolders(); renderNav(); }
+    else if (S.view.type === "drafts" || S.view.type === "sent") { await loadFolders(); renderNav(); await loadList(keep); }
+    else await Promise.all([loadFolders(explicit).then(renderNav), loadList(keep)]);   // Ordner und Mails gleichzeitig laden
     saveCache();
     if (!first && window.Fun) Fun.checkNew(before, inboxUnreadTotal());
   } finally {
@@ -403,7 +420,7 @@ function renderNav() {
   $("#nav").innerHTML = h;
 }
 function accOpen(id) { const v = S.collapsed["acc_" + id]; return (isMobile() || S.accsClosed) ? v === false : !v; }
-function inboxUnreadTotal() { return S.accounts.reduce((s, a) => s + unreadOf(a.id, "inbox"), 0); }
+function inboxUnreadTotal() { return S.accounts.reduce((s, a) => s + (isManual(a.id) ? 0 : unreadOf(a.id, "inbox")), 0); }
 function inboxPath(accId) { const f = (S.folders[accId] || []).find(x => x.special === "inbox"); return f ? f.path : "INBOX"; }
 
 function folderTree(a) {
@@ -457,6 +474,7 @@ function setView(v) {
   if (window.Kal && Kal.active) Kal.close();
   S.view = v; S.sel.clear(); S.cur = null; S.curMsg = null; S.q = ""; $("#search").value = "";
   closeCompose(); renderNav(); loadList(); renderEmpty();
+  if (v.type === "folder" && isManual(v.acc)) loadFolderOne(v.acc).then(renderNav);   // angeklickt: Ordner/Zähler frisch holen
 }
 
 // ---------------------------------------------------------------- Liste
@@ -466,18 +484,19 @@ function viewSources() {
   const v = S.view;
   if (S.q && S.allFolders) {
     // In einer Ordneransicht: alle Ordner dieses Kontos, sonst alle Ordner aller Konten
-    const accs = v.type === "folder" && v.acc ? [v.acc] : S.accounts.map(a => a.id);
+    const accs = v.type === "folder" && v.acc ? [v.acc] : S.accounts.map(a => a.id);   // Suche: ausdrücklich, daher alle Konten
     return accs.flatMap(acc => {
       const fs = (S.folders[acc] || []).filter(f => !f.noselect && !ALLMAIL_RE.test(f.path));
       return fs.length ? fs.map(f => ({ acc, folder: f.path, filter: null, all: true })) : [{ acc, folder: inboxPath(acc), filter: null, all: true }];
     });
   }
   if (v.type === "folder") return [{ acc: v.acc, folder: v.folder, filter: null }];
+  const auto = S.accounts.filter(a => S.q || !isManual(a.id));   // Sammelansichten ohne „nur von Hand“-Konten
   if (v.type === "drafts" || v.type === "sent") {
-    return S.accounts.map(a => ({ acc: a.id, folder: ((S.folders[a.id] || []).find(f => f.special === v.type) || {}).path, filter: null })).filter(x => x.folder);
+    return auto.map(a => ({ acc: a.id, folder: ((S.folders[a.id] || []).find(f => f.special === v.type) || {}).path, filter: null })).filter(x => x.folder);
   }
   const filter = v.type === "unread" ? "unread" : v.type === "flagged" ? "flagged" : null;
-  return S.accounts.map(a => ({ acc: a.id, folder: inboxPath(a.id), filter }));
+  return auto.map(a => ({ acc: a.id, folder: inboxPath(a.id), filter }));
 }
 function viewTitle() {
   const v = S.view;
@@ -1626,14 +1645,15 @@ async function setSchreiben() {
 // --- Benachrichtigungen (Handy)
 async function setBenachr() {
   const st = await api("/api/settings"), iv = st.notify_intervals || {}, def = st.notify_default || 900;
-  const opts = [[120, "alle 2 Minuten"], [300, "alle 5 Minuten"], [900, "alle 15 Minuten"], [1800, "alle 30 Minuten"], [3600, "jede Stunde"], [86400, "nie (nur beim Öffnen)"]];
+  const opts = [[120, "alle 2 Minuten"], [300, "alle 5 Minuten"], [900, "alle 15 Minuten"], [1800, "alle 30 Minuten"], [3600, "jede Stunde"], [86400, "nie (nur beim Öffnen der App)"], [0, "nur von Hand (beim Anklicken des Postfachs)"]];
   setModal(`${setHead("Neue E-Mails melden")}
     <p class="set-hint">Die Handy-App sieht im Hintergrund nach neuen E-Mails und meldet sie mit Absender und Betreff. Häufiges Nachsehen braucht etwas mehr Akku. Gilt auf allen abgeglichenen Geräten.</p>
-    <div class="set-card set-pad set-form">${S.accounts.map(a => `<label>${esc(a.email)}</label><select data-iv="${esc(a.email.toLowerCase())}">${opts.map(o => `<option value="${o[0]}" ${(+(iv[a.email.toLowerCase()] || def)) === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`).join("") || "Noch keine Konten eingerichtet."}</div>
+    <div class="set-card set-pad set-form">${S.accounts.map(a => `<label>${esc(a.email)}</label><select data-iv="${esc(a.email.toLowerCase())}">${opts.map(o => `<option value="${o[0]}" ${(+(iv[a.email.toLowerCase()] ?? def)) === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`).join("") || "Noch keine Konten eingerichtet."}</div>
+    <p class="set-hint"><b>Nur beim Öffnen der App:</b> keine Meldungen, neue E-Mails werden beim Öffnen der Balu-Mail geholt.<br><b>Nur von Hand:</b> das Konto wird nie von selbst abgefragt – erst wenn Sie sein Postfach anklicken oder dort aktualisieren. Im gemeinsamen Posteingang erscheint es dann nicht.</p>
     <p class="set-hint">Damit die Meldungen ankommen: In Android unter Einstellungen → Apps → Balu-Mail Benachrichtigungen erlauben und bei „Akku“ <b>„Nicht eingeschränkt“</b> wählen.</p>`);
   $$("[data-iv]", $("#modalBox")).forEach(sel => sel.onchange = async () => {
     const out = {}; $$("[data-iv]", $("#modalBox")).forEach(x => { out[x.dataset.iv] = +x.value; });
-    try { await api("/api/settings", { body: { notify_intervals: out } }); toast("Gespeichert"); } catch (e) { toast(e.message, true); }
+    try { await api("/api/settings", { body: { notify_intervals: out } }); toast("Gespeichert"); await loadManual(); renderNav(); } catch (e) { toast(e.message, true); }
   });
 }
 
@@ -2059,7 +2079,9 @@ function bindUI() {
       const k = tog.dataset.tog;
       S.collapsed[k] = k.startsWith("f_") ? (S.collapsed[k] === false ? true : false)
         : k.startsWith("acc_") ? accOpen(k.slice(4)) : !S.collapsed[k];
-      localStorageSet("bm_collapsed", JSON.stringify(S.collapsed)); renderNav(); return;
+      localStorageSet("bm_collapsed", JSON.stringify(S.collapsed)); renderNav();
+      if (k.startsWith("acc_") && isManual(k.slice(4)) && accOpen(k.slice(4))) loadFolderOne(k.slice(4)).then(renderNav);
+      return;
     }
     const it = e.target.closest("[data-nav]");
     if (!it || it.dataset.noselect) return;
