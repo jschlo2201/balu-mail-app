@@ -4207,7 +4207,7 @@ def set_data_dir(d):
 
 # --------------------------------------------------------------------------
 # Benachrichtigungen (Handy-App): Posteingänge regelmäßig auf neue Mails prüfen
-NOTIFY_DEFAULT = 900                                   # alle 15 Minuten
+NOTIFY_DEFAULT = 300                                   # alle 5 Minuten
 
 def notify_interval(acc):
     """Sekunden zwischen zwei Prüfungen; 0 = nur von Hand (Konto wird nie von selbst abgefragt)."""
@@ -4293,6 +4293,14 @@ def android_notify(acc, res):
     for i in items:
         N.newMail(acc["id"], acc.get("email") or "", i["from"], i["subject"], "INBOX", str(i["uid"]))
 
+def app_foreground():
+    """Handy-App gerade sichtbar? (setzt MainActivity in Notifier.foreground)"""
+    try:
+        from java import jclass
+        return bool(jclass("de.balumail.app.Notifier").foreground)
+    except Exception:
+        return False
+
 def notify_loop():
     """Läuft in der Handy-App, solange der Hintergrunddienst aktiv ist."""
     due, st = {}, _notify_load()
@@ -4308,6 +4316,7 @@ def notify_loop():
             ivl = notify_interval(a)
             if not ivl:                                  # nur von Hand: nicht im Hintergrund abfragen
                 due[aid] = now + 60; st.pop(aid, None); continue
+            if ivl < 86400 and app_foreground(): ivl = 60   # App offen: jede Minute nachsehen
             due[aid] = now + ivl
             s = st.setdefault(aid, {})
             before = dict(s)
