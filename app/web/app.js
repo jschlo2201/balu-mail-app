@@ -9,6 +9,7 @@ window.BM_LAUNCH = {};
   history.replaceState(null, "", location.pathname);
 })();
 const isMobile = () => matchMedia("(max-width: 760px)").matches;
+const isNarrow = () => matchMedia("(max-width: 1100px)").matches;   // Handy + Tablet hochkant: Lesen ersetzt die Liste
 const appEl = () => document.getElementById("app");
 /* Balu-Mail – Oberfläche */
 
@@ -260,7 +261,7 @@ async function openEml(path) {
   try {
     const d = await api("/api/eml?" + qs({ path }));
     S.cur = null; S.curMsg = d; closeCompose();
-    if (isMobile()) appEl().classList.add("reading");
+    if (isNarrow()) appEl().classList.add("reading");
     renderMsg(d, false);
   } catch (e) { toast(e.message, true); }
 }
@@ -624,7 +625,7 @@ function selectedMsgs() {
 }
 function updateActionbar() {
   const sel = selectedMsgs(), n = sel.length;
-  $("#selCount").textContent = n + " ausgewählt";
+  $("#selCount").textContent = n + " ausgewählt"; $("#selCount").dataset.n = n;
   const all = $("#chkAll");
   all.checked = S.msgs.length > 0 && S.sel.size === S.msgs.length;
   all.indeterminate = S.sel.size > 0 && S.sel.size < S.msgs.length;
@@ -649,7 +650,7 @@ function renderEmpty() {
 
 async function openMsg(k) {
   S.cur = k; S.checkMode = false;
-  if (isMobile()) appEl().classList.add("reading");
+  if (isNarrow()) appEl().classList.add("reading");
   const m = S.msgs.find(x => key(x) === k);
   renderList();
   if (!m) return;

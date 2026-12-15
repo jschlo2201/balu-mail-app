@@ -265,6 +265,7 @@ i[data-i]{display:inline-flex}
   #actionbar .act span,#actionbar .vsep,#actionbar [data-act=prev],#actionbar [data-act=next],#actionbar [data-act=close]{display:none}
   #actionbar .act{padding:0 9px}
   .sel-count{min-width:0;margin:0 6px 0 2px;font-size:14px}
+  .sel-count[data-n="0"]{visibility:hidden}
   #app.reading .back-btn,#app.composing .back-btn{display:inline-flex}
   #app.reading #actionbar .chk,#app.reading #btnSelMenu,#app.reading .sel-count{display:none}
   #panes{gap:0}
@@ -499,3 +500,13 @@ input.secret{-webkit-text-security:disc}
 .help-item summary{cursor:pointer;font-weight:600}
 .help-item p,.help-item ol{margin:8px 0 2px;line-height:1.55;color:#333}
 .help-item ol{padding-left:20px}
+
+/* Tablet hochkant / schmale Fenster: Liste und Lesebereich nicht nebeneinander quetschen */
+@media (min-width:761px) and (max-width:1100px){
+  #panes{gap:0}
+  #listPane{width:auto;flex:1}
+  #readPane{display:none}
+  #app.reading #listPane,#app.composing #listPane{display:none}
+  #app.reading #readPane{display:flex;flex:1}
+  #app.reading .back-btn,#app.composing .back-btn{display:inline-flex}
+}

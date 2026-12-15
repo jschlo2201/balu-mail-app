@@ -17,6 +17,8 @@ object Notifier {
     const val CH_MAIL = "neue_mail"
     const val CH_SERVICE = "hintergrund"
     @Volatile private var ctx: Context? = null
+    /** App gerade im Vordergrund? (Python prüft dann jede Minute) */
+    @JvmField @Volatile var foreground = false
 
     fun init(c: Context) {
         val app = c.applicationContext

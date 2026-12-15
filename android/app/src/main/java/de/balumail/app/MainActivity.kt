@@ -130,7 +130,7 @@ class MainActivity : AppCompatActivity() {
     /** Benachrichtigungen erlauben lassen und die Hintergrundprüfung starten. */
     private fun setupBackground() {
         Notifier.init(this)
-        MailService.start(this)
+        BgCheck.start(this)
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -140,6 +140,7 @@ class MainActivity : AppCompatActivity() {
     /** Einmalig fragen, ob Balu-Mail vom Akku-Sparen ausgenommen werden darf (sonst schläft die Prüfung ein). */
     @SuppressLint("BatteryLife")
     private fun askBattery() {
+        if (BgCheck.isPlay) return              // Play-Version: kein Dauerdienst, keine Akku-Ausnahme nötig
         val pm = getSystemService(PowerManager::class.java)
         val prefs = getSharedPreferences("balu", MODE_PRIVATE)
         if (pm.isIgnoringBatteryOptimizations(packageName) || prefs.getBoolean("akku_gefragt", false)) return
@@ -295,12 +296,14 @@ class MainActivity : AppCompatActivity() {
     // Updates und neuen Mails sehen lassen – auch wenn die Seite das Zurückkehren selbst nicht bemerkt
     override fun onResume() {
         super.onResume()
+        Notifier.foreground = true
         if (!::web.isInitialized) return
         web.onResume()
         web.evaluateJavascript("window.bmResume && window.bmResume()", null)
     }
 
     override fun onPause() {
+        Notifier.foreground = false
         if (::web.isInitialized) web.onPause()
         super.onPause()
     }
