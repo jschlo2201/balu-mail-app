@@ -757,7 +757,12 @@ def imap_login(c, a):
         tok = ms_access_token(a)
         c.authenticate("XOAUTH2", lambda _: xoauth2(user, tok).encode())
     else:
-        c.login(user, dec_pw(a["password"]))
+        pw = dec_pw(a["password"])
+        if (user + pw).isascii(): c.login(user, pw)
+        elif "AUTH=PLAIN" in {x.upper() for x in c.capabilities}:   # Umlaute & Co.: Pythons LOGIN kann nur ASCII
+            c.authenticate("PLAIN", lambda _: f"\0{user}\0{pw}".encode("utf-8"))
+        else:
+            c._encoding = "utf-8"; c.login(user, pw)
 
 def smtp_open(a, timeout=60):
     port = int(a.get("smtp_port") or 587); ctx = ssl_ctx()
@@ -770,8 +775,23 @@ def smtp_open(a, timeout=60):
         tok = ms_access_token(a)
         s.auth("XOAUTH2", lambda challenge=None: xoauth2(user, tok), initial_response_ok=True)
     else:
-        s.login(user, dec_pw(a["password"]))
+        pw = dec_pw(a["password"])
+        if (user + pw).isascii(): s.login(user, pw)
+        else: smtp_login_utf8(s, user, pw)
     return s
+
+def smtp_login_utf8(s, user, pw):
+    """Anmeldung mit Umlauten im Passwort (smtplib.login kann nur ASCII)."""
+    s.ehlo_or_helo_if_needed()
+    mechs = s.esmtp_features.get("auth", "").upper().split()
+    b64 = lambda t: base64.b64encode(t.encode("utf-8")).decode("ascii")
+    if "PLAIN" in mechs or "LOGIN" not in mechs:
+        code, resp = s.docmd("AUTH", "PLAIN " + b64(f"\0{user}\0{pw}"))
+    else:
+        code, resp = s.docmd("AUTH", "LOGIN")
+        if code == 334: code, resp = s.docmd(b64(user))
+        if code == 334: code, resp = s.docmd(b64(pw))
+    if code not in (235, 503): raise smtplib.SMTPAuthenticationError(code, resp)
 
 # --------------------------------------------------------------------------
 # IMAP-Hilfen
