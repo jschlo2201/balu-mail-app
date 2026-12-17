@@ -42,6 +42,15 @@ try:
     st, ck3, _ = req("GET", "/", h={"X-Auth-User": "jschlo2201"})
     assert st == 302 and ck3, "Authy-Anmeldung führt nicht direkt hinein"
     assert req("GET", "/", h={"X-Auth-User": "fremd"})[0] == 200, "fremder Benutzer kommt direkt hinein"
+    # Namen mit Komma („Müller, Hans <h@x.de>“) sind ein Empfänger – sonst lehnt GMX mit 554 ab
+    import email, email.policy
+    for txt, soll in (("Muster, Max - VG X <m@x.de>", [("Muster, Max - VG X", "m@x.de")]),
+                      ('"Muster, Max" <m@x.de>, a@x.de; Müller, Jörg <j@x.de>', [("Muster, Max", "m@x.de"), ("", "a@x.de"), ("Müller, Jörg", "j@x.de")])):
+        assert bm.recipients({"to": txt}) == [e for _, e in soll], "Empfänger falsch zerlegt"
+        kopf = email.message_from_bytes(bm.make_email({"email": "t@x.de"}, {"to": txt}).as_bytes(), policy=email.policy.default)["To"]
+        assert [(x.display_name, x.addr_spec) for x in kopf.addresses] == soll and not kopf.defects, "An-Zeile nicht normgerecht"
+    try: bm.recipients({"to": "a@x.de, Muster"}); raise SystemExit("ungültige Adresse akzeptiert")
+    except ValueError: pass
     print("WEBSEITEN-MODUS OK")
 finally:
     p.terminate()

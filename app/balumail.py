@@ -214,7 +214,9 @@ def draft_save(data):
 def _draft_save(data, did):
     c = client(data["acc"])
     em = make_email(c.acc, data)
-    if data.get("bcc"): em["Bcc"] = data["bcc"]
+    if data.get("bcc"):
+        try: em["Bcc"] = addr_header(data["bcc"])
+        except ValueError: em["Bcc"] = data["bcc"]
     if did: em["X-Balu-Draft"] = did
     if DEMO:
         c._add("Entwürfe", {"from": {"name": c.acc["name"], "email": data.get("from") or c.acc["email"]}, "to": addr_list(data.get("to") or ""),
@@ -1630,12 +1632,45 @@ def compose_defaults(cfg=None):
     c = (cfg or load_config()).get("compose") or {}
     return {"prio": bool(c.get("prio", False)), "dsn": bool(c.get("dsn", True)), "mdn": bool(c.get("mdn", True))}
 
+def parse_addrs(text):
+    """Adresszeile in [(Name, Adresse)] zerlegen. Auch Namen mit Komma ohne Anführungszeichen bleiben ganz:
+    „Müller, Hans <h@x.de>“ ist ein Empfänger, nicht zwei."""
+    parts, cur, quoted, angle, esc = [], "", False, False, False
+    for ch in re.sub(r"[\r\n]+", " ", str(text or "")):
+        if esc: esc = False
+        elif quoted and ch == "\\": esc = True
+        elif ch == '"' and not angle: quoted = not quoted
+        elif not quoted and ch == "<": angle = True
+        elif not quoted and ch == ">": angle = False
+        elif not quoted and not angle and ch in ",;":
+            parts.append(cur); cur = ""; continue
+        cur += ch
+    parts.append(cur)
+    out, pending = [], []
+    for part in (x.strip() for x in parts):
+        if not part: continue
+        m = re.match(r"^(.*?)<\s*([^<>\s]+@[^<>\s]+)\s*>$", part)
+        if m:
+            name = ", ".join(pending + ([m.group(1).strip()] if m.group(1).strip() else []))
+            name = re.sub(r"\\(.)", r"\1", re.sub(r'(?<!\\)"', "", name)).strip()
+            out.append((name, m.group(2))); pending = []
+        elif not pending and re.match(r"^[^<>\s\"]+@[^<>\s\"]+$", part): out.append(("", part))
+        else: pending.append(part)                     # Namensteil vor einem Komma
+    if pending: raise ValueError("Ungültige E-Mail-Adresse: " + ", ".join(pending))
+    return out
+
+def addr_header(text):
+    """Adresszeile normgerecht aufbereiten (Namen mit Sonderzeichen in Anführungszeichen)."""
+    return ", ".join('"%s" <%s>' % (re.sub(r'(["\\])', r"\\\1", n), e) if n else e for n, e in parse_addrs(text))
+
 def make_email(acc, data):
     em = EmailMessage()
     sender = data.get("from") or acc["email"]
     em["From"] = email.utils.formataddr((acc.get("name") or "", sender))
     for k, h in (("to", "To"), ("cc", "Cc")):
-        if data.get(k): em[h] = data[k]
+        if data.get(k):
+            try: em[h] = addr_header(data[k])
+            except ValueError: em[h] = data[k]         # halbfertiger Entwurf; beim Senden prüft recipients()
     em["Subject"] = data.get("subject", "")
     em["Date"] = email.utils.formatdate(localtime=True)
     em["Message-ID"] = email.utils.make_msgid(domain=sender.split("@")[-1])
@@ -1658,7 +1693,7 @@ def make_email(acc, data):
 def recipients(data):
     rs = []
     for k in ("to", "cc", "bcc"):
-        rs += [e for _, e in email.utils.getaddresses([data.get(k) or ""]) if e]
+        rs += [e for _, e in parse_addrs(data.get(k))]
     return rs
 
 # --------------------------------------------------------------------------
@@ -3512,6 +3547,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if u.path == "/api/send":
                 c = client(data["acc"])
+                try: recipients(data)
+                except ValueError as e: return self._err(str(e))
                 em = make_email(c.acc, data)
                 dsn_ok = True
                 if DEMO:
