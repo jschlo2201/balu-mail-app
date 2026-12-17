@@ -1334,18 +1334,21 @@ class ImapAccount:
         if dest_path in ("trash", "junk", "archive", "INBOX"):
             dest_path = "INBOX" if dest_path == "INBOX" else dest.special_folder(dest_path)
             if not dest_path: raise RuntimeError("Kein passender Ordner im Zielkonto")
-        done = []
         for uid in uids:
             r = self.raw(folder, uid)
+            if not r["body"]: raise RuntimeError("Die E-Mail konnte nicht vollständig geladen werden – sie bleibt, wo sie ist.")
             fl = [f for f in r["flags"] if f.lower() not in ("\\recent", "\\deleted")]
             when = None
             try:   # Eingangsdatum beibehalten (aus dem Date-Kopf)
                 m = re.search(rb"(?im)^Date:[ \t]*(.+)$", r["body"][:20000])
                 if m: when = imaplib.Time2Internaldate(email.utils.parsedate_to_datetime(m.group(1).decode(errors="replace").strip()))
             except Exception: when = None
-            dest.append_to(dest_path, r["body"], "(" + " ".join(fl) + ")", when)
-            done.append(uid)
-        if done: self.delete_forever(folder, done)
+            try: dest.append_to(dest_path, r["body"], "(" + " ".join(fl) + ")", when)
+            except (RuntimeError, imaplib.IMAP4.error) as e:
+                std = [f for f in fl if f.lower() in ("\\seen", "\\answered", "\\flagged", "\\draft")]
+                if std == fl or isinstance(e, imaplib.IMAP4.abort): raise
+                dest.append_to(dest_path, r["body"], "(" + " ".join(std) + ")", when)   # Server kennt eigene Markierungen nicht
+            self.delete_forever(folder, [uid])         # erst nach bestätigter Ablage; einzeln, damit ein Abbruch keine Dubletten lässt
 
     def append(self, kind, msg_bytes, flags="(\\Seen)"):
         target = self.special_folder(kind)

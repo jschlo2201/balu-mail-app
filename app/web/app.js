@@ -956,7 +956,10 @@ async function doMove(msgs, target, label, targetAcc) {
     } else renderList();
     toast(label || (msgs.length === 1 ? "E-Mail verschoben" : msgs.length + " E-Mails verschoben"));
     loadFolders().then(renderNav);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    toast(e.message, true);
+    if (targetAcc) loadList();                             // ein Teil kann schon drüben sein
+  }
 }
 const doDelete = msgs => doMove(msgs, "trash", msgs.length === 1 ? "E-Mail gelöscht" : msgs.length + " E-Mails gelöscht");
 const doSpam = msgs => doMove(msgs, "junk", msgs.length === 1 ? "Als Spam verschoben" : msgs.length + " E-Mails als Spam verschoben");
@@ -2129,9 +2132,14 @@ function bindUI() {
   $("#nav").addEventListener("dragleave", e => { if (isAccDrag(e)) return; const t = e.target.closest("[data-drop]"); if (t) t.classList.remove("drop"); });
   $("#nav").addEventListener("drop", e => {
     const t = e.target.closest("[data-drop]"); if (!t) return; e.preventDefault(); t.classList.remove("drop");
-    const msgs = selectedMsgs().filter(m => m.acc === t.dataset.acc);
-    if (!msgs.length) return toast("E-Mails können nur innerhalb desselben Kontos verschoben werden.", true);
-    doMove(msgs, t.dataset.folder);
+    if (t.dataset.noselect) return;
+    const acc = t.dataset.acc, path = t.dataset.folder;
+    const msgs = selectedMsgs().filter(m => !(m.acc === acc && m.folder === path));
+    if (!msgs.length) return;
+    const a = accOf(acc), f = (S.folders[acc] || []).find(x => x.path === path);
+    const where = f && f.special !== "inbox" ? folderLabel(f) : "Posteingang";
+    const label = msgs.some(m => m.acc !== acc) ? (msgs.length === 1 ? "E-Mail" : msgs.length + " E-Mails") + " verschoben nach „" + where + "“ (" + (a ? a.email : acc) + ")" : "";
+    doMove(msgs, path, label, acc);                        // auch in ein anderes Konto
   });
 
   let lastClick = null;
