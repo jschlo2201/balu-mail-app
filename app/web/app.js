@@ -109,6 +109,8 @@ function fmtDate(iso, long) {
   return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${String(d.getFullYear()).slice(2)}`;
 }
 function fmtSize(n) { return n > 1048576 ? (n / 1048576).toFixed(1).replace(".", ",") + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+// Für Adressfelder: Namen mit Komma & Co. in Anführungszeichen, sonst zerfällt „Müller, Hans“ in zwei Empfänger
+function addrField(a) { return a.name && /[,;:<>@"()\[\]\\]/.test(a.name) ? `"${a.name.replace(/(["\\])/g, "\\$1")}" <${a.email}>` : addrText(a); }
 function addrText(a) { return a.name ? `${a.name} <${a.email}>` : a.email; }
 let toastT;
 function toast(msg, err) { const t = $("#toast"); t.textContent = msg; t.className = "toast" + (err ? " err" : ""); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, err ? 6000 : 2600); }
@@ -954,7 +956,10 @@ async function doMove(msgs, target, label, targetAcc) {
     } else renderList();
     toast(label || (msgs.length === 1 ? "E-Mail verschoben" : msgs.length + " E-Mails verschoben"));
     loadFolders().then(renderNav);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    toast(e.message, true);
+    if (targetAcc) loadList();                             // ein Teil kann schon drüben sein
+  }
 }
 const doDelete = msgs => doMove(msgs, "trash", msgs.length === 1 ? "E-Mail gelöscht" : msgs.length + " E-Mails gelöscht");
 const doSpam = msgs => doMove(msgs, "junk", msgs.length === 1 ? "Als Spam verschoben" : msgs.length + " E-Mails als Spam verschoben");
@@ -1053,17 +1058,17 @@ function compose(mode = "new", src) {
   }
   let bcc = "";
   if (d && mode === "draft") {
-    to = (d.to || []).map(addrText).join(", "); cc = (d.cc || []).map(addrText).join(", "); bcc = (d.bcc || []).map(addrText).join(", ");
+    to = (d.to || []).map(addrField).join(", "); cc = (d.cc || []).map(addrField).join(", "); bcc = (d.bcc || []).map(addrField).join(", ");
     subject = d.subject || ""; body = d.html || "<p><br></p>"; if (d.from && d.from.email) from = d.from.email;
   } else if (d && mode !== "new") {
     const quoteHead = `<p><br></p><p style="color:#555">Am ${fmtDate(d.date, true)} schrieb ${esc(addrText(d.from))}:</p>`;
     if (mode === "reply" || mode === "replyall") {
       const rt = (d.reply_to && d.reply_to.length ? d.reply_to : [d.from]);
-      to = rt.map(addrText).join(", ");
+      to = rt.map(addrField).join(", ");
       if (mode === "replyall") {
         const me = [acc.email, ...(acc.identities || [])].map(x => x.toLowerCase());
         const others = [...(d.to || []), ...(d.cc || [])].filter(x => !me.includes((x.email || "").toLowerCase()) && !rt.some(r => r.email === x.email));
-        cc = others.map(addrText).join(", ");
+        cc = others.map(addrField).join(", ");
       }
       subject = re(d.subject || "");
       body = quoteHead + `<blockquote>${d.html}</blockquote>`;
@@ -2127,9 +2132,14 @@ function bindUI() {
   $("#nav").addEventListener("dragleave", e => { if (isAccDrag(e)) return; const t = e.target.closest("[data-drop]"); if (t) t.classList.remove("drop"); });
   $("#nav").addEventListener("drop", e => {
     const t = e.target.closest("[data-drop]"); if (!t) return; e.preventDefault(); t.classList.remove("drop");
-    const msgs = selectedMsgs().filter(m => m.acc === t.dataset.acc);
-    if (!msgs.length) return toast("E-Mails können nur innerhalb desselben Kontos verschoben werden.", true);
-    doMove(msgs, t.dataset.folder);
+    if (t.dataset.noselect) return;
+    const acc = t.dataset.acc, path = t.dataset.folder;
+    const msgs = selectedMsgs().filter(m => !(m.acc === acc && m.folder === path));
+    if (!msgs.length) return;
+    const a = accOf(acc), f = (S.folders[acc] || []).find(x => x.path === path);
+    const where = f && f.special !== "inbox" ? folderLabel(f) : "Posteingang";
+    const label = msgs.some(m => m.acc !== acc) ? (msgs.length === 1 ? "E-Mail" : msgs.length + " E-Mails") + " verschoben nach „" + where + "“ (" + (a ? a.email : acc) + ")" : "";
+    doMove(msgs, path, label, acc);                        // auch in ein anderes Konto
   });
 
   let lastClick = null;

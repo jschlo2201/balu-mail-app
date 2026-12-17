@@ -214,7 +214,9 @@ def draft_save(data):
 def _draft_save(data, did):
     c = client(data["acc"])
     em = make_email(c.acc, data)
-    if data.get("bcc"): em["Bcc"] = data["bcc"]
+    if data.get("bcc"):
+        try: em["Bcc"] = addr_header(data["bcc"])
+        except ValueError: em["Bcc"] = data["bcc"]
     if did: em["X-Balu-Draft"] = did
     if DEMO:
         c._add("Entwürfe", {"from": {"name": c.acc["name"], "email": data.get("from") or c.acc["email"]}, "to": addr_list(data.get("to") or ""),
@@ -755,7 +757,12 @@ def imap_login(c, a):
         tok = ms_access_token(a)
         c.authenticate("XOAUTH2", lambda _: xoauth2(user, tok).encode())
     else:
-        c.login(user, dec_pw(a["password"]))
+        pw = dec_pw(a["password"])
+        if (user + pw).isascii(): c.login(user, pw)
+        elif "AUTH=PLAIN" in {x.upper() for x in c.capabilities}:   # Umlaute & Co.: Pythons LOGIN kann nur ASCII
+            c.authenticate("PLAIN", lambda _: f"\0{user}\0{pw}".encode("utf-8"))
+        else:
+            c._encoding = "utf-8"; c.login(user, pw)
 
 def smtp_open(a, timeout=60):
     port = int(a.get("smtp_port") or 587); ctx = ssl_ctx()
@@ -768,8 +775,23 @@ def smtp_open(a, timeout=60):
         tok = ms_access_token(a)
         s.auth("XOAUTH2", lambda challenge=None: xoauth2(user, tok), initial_response_ok=True)
     else:
-        s.login(user, dec_pw(a["password"]))
+        pw = dec_pw(a["password"])
+        if (user + pw).isascii(): s.login(user, pw)
+        else: smtp_login_utf8(s, user, pw)
     return s
+
+def smtp_login_utf8(s, user, pw):
+    """Anmeldung mit Umlauten im Passwort (smtplib.login kann nur ASCII)."""
+    s.ehlo_or_helo_if_needed()
+    mechs = s.esmtp_features.get("auth", "").upper().split()
+    b64 = lambda t: base64.b64encode(t.encode("utf-8")).decode("ascii")
+    if "PLAIN" in mechs or "LOGIN" not in mechs:
+        code, resp = s.docmd("AUTH", "PLAIN " + b64(f"\0{user}\0{pw}"))
+    else:
+        code, resp = s.docmd("AUTH", "LOGIN")
+        if code == 334: code, resp = s.docmd(b64(user))
+        if code == 334: code, resp = s.docmd(b64(pw))
+    if code not in (235, 503): raise smtplib.SMTPAuthenticationError(code, resp)
 
 # --------------------------------------------------------------------------
 # IMAP-Hilfen
@@ -1332,18 +1354,21 @@ class ImapAccount:
         if dest_path in ("trash", "junk", "archive", "INBOX"):
             dest_path = "INBOX" if dest_path == "INBOX" else dest.special_folder(dest_path)
             if not dest_path: raise RuntimeError("Kein passender Ordner im Zielkonto")
-        done = []
         for uid in uids:
             r = self.raw(folder, uid)
+            if not r["body"]: raise RuntimeError("Die E-Mail konnte nicht vollständig geladen werden – sie bleibt, wo sie ist.")
             fl = [f for f in r["flags"] if f.lower() not in ("\\recent", "\\deleted")]
             when = None
             try:   # Eingangsdatum beibehalten (aus dem Date-Kopf)
                 m = re.search(rb"(?im)^Date:[ \t]*(.+)$", r["body"][:20000])
                 if m: when = imaplib.Time2Internaldate(email.utils.parsedate_to_datetime(m.group(1).decode(errors="replace").strip()))
             except Exception: when = None
-            dest.append_to(dest_path, r["body"], "(" + " ".join(fl) + ")", when)
-            done.append(uid)
-        if done: self.delete_forever(folder, done)
+            try: dest.append_to(dest_path, r["body"], "(" + " ".join(fl) + ")", when)
+            except (RuntimeError, imaplib.IMAP4.error) as e:
+                std = [f for f in fl if f.lower() in ("\\seen", "\\answered", "\\flagged", "\\draft")]
+                if std == fl or isinstance(e, imaplib.IMAP4.abort): raise
+                dest.append_to(dest_path, r["body"], "(" + " ".join(std) + ")", when)   # Server kennt eigene Markierungen nicht
+            self.delete_forever(folder, [uid])         # erst nach bestätigter Ablage; einzeln, damit ein Abbruch keine Dubletten lässt
 
     def append(self, kind, msg_bytes, flags="(\\Seen)"):
         target = self.special_folder(kind)
@@ -1630,12 +1655,45 @@ def compose_defaults(cfg=None):
     c = (cfg or load_config()).get("compose") or {}
     return {"prio": bool(c.get("prio", False)), "dsn": bool(c.get("dsn", True)), "mdn": bool(c.get("mdn", True))}
 
+def parse_addrs(text):
+    """Adresszeile in [(Name, Adresse)] zerlegen. Auch Namen mit Komma ohne Anführungszeichen bleiben ganz:
+    „Müller, Hans <h@x.de>“ ist ein Empfänger, nicht zwei."""
+    parts, cur, quoted, angle, esc = [], "", False, False, False
+    for ch in re.sub(r"[\r\n]+", " ", str(text or "")):
+        if esc: esc = False
+        elif quoted and ch == "\\": esc = True
+        elif ch == '"' and not angle: quoted = not quoted
+        elif not quoted and ch == "<": angle = True
+        elif not quoted and ch == ">": angle = False
+        elif not quoted and not angle and ch in ",;":
+            parts.append(cur); cur = ""; continue
+        cur += ch
+    parts.append(cur)
+    out, pending = [], []
+    for part in (x.strip() for x in parts):
+        if not part: continue
+        m = re.match(r"^(.*?)<\s*([^<>\s]+@[^<>\s]+)\s*>$", part)
+        if m:
+            name = ", ".join(pending + ([m.group(1).strip()] if m.group(1).strip() else []))
+            name = re.sub(r"\\(.)", r"\1", re.sub(r'(?<!\\)"', "", name)).strip()
+            out.append((name, m.group(2))); pending = []
+        elif not pending and re.match(r"^[^<>\s\"]+@[^<>\s\"]+$", part): out.append(("", part))
+        else: pending.append(part)                     # Namensteil vor einem Komma
+    if pending: raise ValueError("Ungültige E-Mail-Adresse: " + ", ".join(pending))
+    return out
+
+def addr_header(text):
+    """Adresszeile normgerecht aufbereiten (Namen mit Sonderzeichen in Anführungszeichen)."""
+    return ", ".join('"%s" <%s>' % (re.sub(r'(["\\])', r"\\\1", n), e) if n else e for n, e in parse_addrs(text))
+
 def make_email(acc, data):
     em = EmailMessage()
     sender = data.get("from") or acc["email"]
     em["From"] = email.utils.formataddr((acc.get("name") or "", sender))
     for k, h in (("to", "To"), ("cc", "Cc")):
-        if data.get(k): em[h] = data[k]
+        if data.get(k):
+            try: em[h] = addr_header(data[k])
+            except ValueError: em[h] = data[k]         # halbfertiger Entwurf; beim Senden prüft recipients()
     em["Subject"] = data.get("subject", "")
     em["Date"] = email.utils.formatdate(localtime=True)
     em["Message-ID"] = email.utils.make_msgid(domain=sender.split("@")[-1])
@@ -1658,7 +1716,7 @@ def make_email(acc, data):
 def recipients(data):
     rs = []
     for k in ("to", "cc", "bcc"):
-        rs += [e for _, e in email.utils.getaddresses([data.get(k) or ""]) if e]
+        rs += [e for _, e in parse_addrs(data.get(k))]
     return rs
 
 # --------------------------------------------------------------------------
@@ -3512,6 +3570,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if u.path == "/api/send":
                 c = client(data["acc"])
+                try: recipients(data)
+                except ValueError as e: return self._err(str(e))
                 em = make_email(c.acc, data)
                 dsn_ok = True
                 if DEMO:
