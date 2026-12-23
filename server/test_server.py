@@ -34,6 +34,18 @@ try:
     assert "t=__BMT__" in m_url, "Platzhalter fehlt: " + m_url
     assert req("GET", m_url.replace("__BMT__", tok), ck=ck)[0] != 401, "Bild mit Sitzungsschlüssel abgelehnt"
     assert req("GET", m_url, ck=ck)[0] == 401, "Bild ohne gültigen Schlüssel erlaubt"
+    # Mailtext mit „Content-Disposition: inline“ (z. B. Google Groups) ist kein Anhang; echte Anhänge bleiben samt Nummer
+    teil = lambda typ, kopf, inhalt: f"--B\r\nContent-Type: {typ}\r\n{kopf}\r\n{inhalt}\r\n"
+    inl = "Content-Disposition: inline\r\n"
+    def namen(art, *teile):
+        roh = (f"MIME-Version: 1.0\r\nSubject: x\r\nContent-Type: multipart/{art}; boundary=B\r\n\r\n" + "".join(teile) + "--B--\r\n").encode()
+        m = bm.build_message("a1", "INBOX", 5, roh, []); return m, [a["name"] for a in m["attachments"]], roh
+    m, n, _ = namen("alternative", teil("text/plain", inl, "Klartext"), teil("text/html", inl + "Content-ID: <k1>\r\n", "<p>Schick</p>"))
+    assert n == [] and "Schick" in m["html"] and "Klartext" in m["text"], "Mailtext als Anhang angezeigt: " + str(n)
+    m, n, roh = namen("mixed", teil("text/plain", inl, "Klartext"), teil("text/plain", 'Content-Disposition: attachment; filename="notiz.txt"\r\n', "Notiz"),
+                      teil("text/plain", inl, "Fusszeile"))
+    assert n == ["notiz.txt", "eingebettet-2.txt"] and "Klartext" in m["html"], "Anhangliste falsch: " + str(n)
+    assert bm.get_attachment(roh, m["attachments"][0]["idx"])[1:] == ("notiz.txt", b"Notiz"), "falscher Anhang geliefert"
     # Authy: fremder Benutzer zählt nicht, richtiger Benutzer braucht keinen Code und kommt danach direkt hinein
     au = {"X-Requested-With": "BaluMail", "X-Auth-User": "jschlo2201"}
     assert req("POST", "/login", {"password": "TestPasswort123", "code": ""}, dict(au, **{"X-Auth-User": "fremd"}))[0] == 401, "fremder Authy-Benutzer akzeptiert"

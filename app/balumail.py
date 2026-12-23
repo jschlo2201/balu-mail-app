@@ -1007,14 +1007,19 @@ def build_message(*a, **k):
 def _build_message(acc_id, folder, uid, raw: bytes, flags):
     msg = email.message_from_bytes(raw, policy=email.policy.default)
     body_html, body_text = None, None
+    shown = []   # Teile, die als Mailtext angezeigt werden – gehören nicht in die Anhangliste
     try:
         part = msg.get_body(preferencelist=("html",))
-        if part is not None: body_html = part.get_content()
+        if part is not None:
+            body_html = part.get_content()
+            shown.append(part)
     except Exception:
         pass
     try:
         part = msg.get_body(preferencelist=("plain",))
-        if part is not None: body_text = part.get_content()
+        if part is not None:
+            body_text = part.get_content()
+            shown.append(part)
     except Exception:
         pass
     attachments, idx = [], 0
@@ -1025,7 +1030,8 @@ def _build_message(acc_id, folder, uid, raw: bytes, flags):
         ctype = part.get_content_type()
         fname = part.get_filename()
         cid = (part.get("Content-ID") or "").strip("<> ")
-        is_body = part is not None and disp is None and ctype in ("text/plain", "text/html") and not fname
+        # Manche Absender (z. B. Google Groups) kennzeichnen auch den Mailtext mit „inline“ oder einer Content-ID
+        is_body = not fname and ctype in ("text/plain", "text/html") and (disp is None or any(part is b for b in shown))
         if not is_body:
             try:
                 payload = part.get_payload(decode=True) or b""
